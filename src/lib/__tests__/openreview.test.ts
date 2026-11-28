@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import {
+  buildGameReview,
   classifyMove,
   computeEstimatedElo,
   cpToWinPct,
@@ -10,7 +11,15 @@ import {
 } from '../analysis';
 import { generateCoachExplanation } from '../coach';
 import { ECO_ENTRY_COUNT, lookupOpening } from '../eco';
-import { extractLichessGameId, parseRawPgn, SAMPLE_GAMES } from '../importers';
+import { formatEvalShort } from '../formatEval';
+import {
+  extractLichessGameId,
+  normalizeChessComUsername,
+  normalizeLichessUsername,
+  parseRawPgn,
+  SAMPLE_GAMES,
+} from '../importers';
+import { extractPgnReplayData } from '../pgn';
 import { parseUciInfoLine } from '../stockfishEngine';
 
 describe('ECO Opening Book', () => {
@@ -288,4 +297,173 @@ describe('Importers & UCI Parser', () => {
     expect(extractLichessGameId('https://lichess.org/AbCdEfGh/black#12')).toBe('AbCdEfGh');
     expect(extractLichessGameId('https://lichess.org/game/export/XyZ12345')).toBe('XyZ12345');
   });
+
+  it('normalizes Chess.com and Lichess usernames from handles and profile URLs', () => {
+    expect(normalizeChessComUsername('@Hikaru')).toBe('hikaru');
+    expect(normalizeChessComUsername('https://www.chess.com/member/MagnusCarlsen?tab=stats')).toBe(
+      'magnuscarlsen'
+    );
+    expect(normalizeLichessUsername('@DrNykterstein')).toBe('DrNykterstein');
+    expect(normalizeLichessUsername('https://lichess.org/@/DrNykterstein/all')).toBe(
+      'DrNykterstein'
+    );
+  });
 });
+
+describe('Brilliant Precision, Check Fallback, Custom FEN & Eval Formatting', () => {
+  it("recognizes Legal's Mate 5. Nxe5!! off-square Queen sacrifice and names the Queen", () => {
+    const before = new Chess();
+    before.loadPgn('1. e4 e5 2. Nf3 Nc6 3. Bc4 d6 4. Nc3 Bg4');
+    const after = new Chess(before.fen());
+    const move = after.move('Nxe5');
+
+    expect(
+      isBrilliantSacrifice({
+        chessBefore: before,
+        chessAfter: after,
+        color: 'w',
+        from: move.from,
+        to: move.to,
+        piece: move.piece,
+        captured: move.captured,
+        isTopOrNearBest: true,
+        winPctBefore: 56,
+        winPctAfter: 82,
+      })
+    ).toBe(true);
+
+    const coach = generateCoachExplanation({
+      moveNumber: 5,
+      color: 'w',
+      san: move.san,
+      uci: 'f3e5',
+      from: move.from,
+      to: move.to,
+      piece: move.piece,
+      captured: move.captured,
+      flags: move.flags,
+      fenBefore: before.fen(),
+      fenAfter: after.fen(),
+      phase: 'opening',
+      classification: 'brilliant',
+      bestMoveUci: 'f3e5',
+      bestMoveSan: 'Nxe5',
+      bestPvUci: ['f3e5', 'g4d1', 'c4f7', 'e8e7'],
+      refutationPvUci: [],
+      mateWhiteBefore: null,
+      mateWhiteAfter: 3,
+      winPctBefore: 56,
+      winPctAfter: 82,
+    });
+    expect(coach.summary).toContain('Queen on d1');
+  });
+
+  it('never marks escaping check with a pre-existing hanging piece as Brilliant (!!)', () => {
+    // White King on g1 is in check from Black Queen on b6, and White Knight on c3 is already attacked by Bb4
+    const beforeFen = '4k3/8/1q6/8/1b6/2N5/8/6K1 w - - 0 30';
+    const before = new Chess(beforeFen);
+    expect(before.inCheck()).toBe(true);
+    const after = new Chess(beforeFen);
+    const move = after.move('Kh1');
+
+    expect(
+      isBrilliantSacrifice({
+        chessBefore: before,
+        chessAfter: after,
+        color: 'w',
+        from: move.from,
+        to: move.to,
+        piece: move.piece,
+        captured: move.captured,
+        isTopOrNearBest: true,
+        winPctBefore: 55,
+        winPctAfter: 55,
+      })
+    ).toBe(false);
+  });
+
+  it('does not tag Great move finding mate with missed_mate motif', () => {
+    const fenBefore = '6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 30';
+    const chess = new Chess(fenBefore);
+    const m = chess.move('Re8#');
+    const coach = generateCoachExplanation({
+      moveNumber: 30,
+      color: 'w',
+      san: m.san,
+      uci: 'e1e8',
+      from: m.from,
+      to: m.to,
+      piece: m.piece,
+      flags: m.flags,
+      fenBefore,
+      fenAfter: chess.fen(),
+      phase: 'endgame',
+      classification: 'great',
+      bestMoveUci: 'e1e8',
+      bestMoveSan: 'Re8#',
+      bestPvUci: ['e1e8'],
+      refutationPvUci: [],
+      mateWhiteBefore: 1,
+      mateWhiteAfter: 1,
+      winPctBefore: 100,
+      winPctAfter: 100,
+    });
+    expect(coach.motifs).toContain('only_move');
+    expect(coach.motifs).not.toContain('missed_mate');
+  });
+
+  it('supports custom [FEN] PGNs across replay, importer, and buildGameReview', () => {
+    const customPgn = `[Event "Custom Endgame"]
+[SetUp "1"]
+[FEN "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 30"]
+[Result "1-0"]
+
+30. Re8# 1-0`;
+
+    const replay = extractPgnReplayData(customPgn);
+    expect(replay.isStandardStart).toBe(false);
+    expect(replay.fens.length).toBe(2);
+
+    const game = parseRawPgn(customPgn);
+    expect(game.result).toBe('1-0');
+    expect(game.openingName).toBeUndefined();
+
+    const review = buildGameReview({
+      game,
+      depth: 14,
+      positions: [
+        {
+          fen: replay.fens[0],
+          depth: 14,
+          lines: [{ multipv: 1, depth: 14, scoreCp: 9999, mate: 1, pv: ['e1e8'] }],
+          bestMoveUci: 'e1e8',
+          evalWhiteCp: 9999,
+          mateWhite: 1,
+          winPctMover: 100,
+          winPctWhite: 100,
+        },
+        {
+          fen: replay.fens[1],
+          depth: 14,
+          lines: [],
+          bestMoveUci: null,
+          evalWhiteCp: 10000,
+          mateWhite: null,
+          winPctMover: 0,
+          winPctWhite: 100,
+        },
+      ],
+    });
+    expect(review.moves[0].san).toBe('Re8#');
+    expect(review.moves[0].classification).not.toBe('book');
+  });
+
+  it('formats evaluation strings cleanly', () => {
+    expect(formatEvalShort(0, null)).toBe('0.0');
+    expect(formatEvalShort(150, null)).toBe('+1.5');
+    expect(formatEvalShort(-230, null)).toBe('-2.3');
+    expect(formatEvalShort(9997, 3)).toBe('M3');
+    expect(formatEvalShort(10000, null, true, 'b')).toBe('1-0');
+  });
+});
+

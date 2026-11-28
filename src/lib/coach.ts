@@ -760,9 +760,21 @@ export function generateCoachExplanation(input: CoachInput): CoachExplanation {
     motifs.push('brilliant_sacrifice');
     if (playedFork) motifs.push('fork');
     if (disc) motifs.push(disc.isCheck ? 'discovered_check' : 'discovered_attack');
+    const hangingAfter = findHangingPieces(chessAfter, color);
+    const movedHanging = hangingAfter.find((h) => h.square === to);
+    const highestHanging = hangingAfter[0];
+    const primarySac =
+      highestHanging &&
+      (highestHanging.square === to ||
+        PIECE_VALUES[highestHanging.piece] > PIECE_VALUES[piece])
+        ? highestHanging
+        : movedHanging ?? highestHanging;
+    const sacPieceName = primarySac ? PIECE_NAMES[primarySac.piece] : PIECE_NAMES[piece];
+    const sacSquare = primarySac ? primarySac.square : to;
+
     return {
       headline: `Brilliant Move (!!): ${san}`,
-      summary: `${moveLabel} is a stunning sacrifice! Offering the ${PIECE_NAMES[piece]} on ${to} cannot be safely accepted${bestPvFmt.numberedText ? `, as ${bestPvFmt.numberedText} creates overwhelming tactical threats` : ''}.`,
+      summary: `${moveLabel} is a stunning sacrifice! Offering the ${sacPieceName} on ${sacSquare} cannot be safely accepted${bestPvFmt.numberedText ? `, as ${bestPvFmt.numberedText} creates overwhelming tactical threats` : ''}.`,
       motifs,
       bestLineSan: bestPvFmt.sanMoves,
       refutationLineSan: [],
@@ -773,7 +785,6 @@ export function generateCoachExplanation(input: CoachInput): CoachExplanation {
   if (classification === 'great') {
     motifs.push('only_move');
     if (moverMateAfter !== null && moverMateAfter > 0) {
-      motifs.push('missed_mate');
       return {
         headline: `Great Move (!): Finds Mate in ${moverMateAfter}`,
         summary: `${moveLabel} was the only winning continuation, initiating a forced checkmate in ${moverMateAfter}.`,

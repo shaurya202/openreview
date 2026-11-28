@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { AnalyzedMove, PositionEval } from '../types/chess';
 import { CLASSIFICATION_META } from '../lib/classifications';
-import { formatEvalShort } from './EvalBar';
+import { formatEvalShort } from '../lib/formatEval';
 
 interface EvalGraphProps {
   positions: PositionEval[];

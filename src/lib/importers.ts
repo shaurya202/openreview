@@ -2,6 +2,23 @@ import { Chess } from 'chess.js';
 import type { Color, ImportedGame, PlayerInfo, TimeClass } from '../types/chess';
 import { hashString, normalizePgnForKey } from './cache';
 import { lookupOpening } from './eco';
+import { extractPgnReplayData } from './pgn';
+
+export function normalizeChessComUsername(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  const urlMatch = trimmed.match(/chess\.com\/(?:member|players)\/([^/?#]+)/i);
+  const raw = urlMatch ? decodeURIComponent(urlMatch[1]) : trimmed;
+  return raw.replace(/^@+/, '').trim().toLowerCase();
+}
+
+export function normalizeLichessUsername(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  const urlMatch = trimmed.match(/lichess\.org\/@\/([^/?#]+)/i);
+  const raw = urlMatch ? decodeURIComponent(urlMatch[1]) : trimmed;
+  return raw.replace(/^@+/, '').trim();
+}
 
 function normalizeTimeClass(raw?: string, timeControl?: string): TimeClass {
   const lower = (raw ?? '').toLowerCase();
@@ -91,14 +108,11 @@ function formatTermination(code?: string): string {
 
 function detectOpeningFromPgn(pgn: string): { eco?: string; name?: string } {
   try {
-    const chess = new Chess();
-    chess.loadPgn(pgn);
-    const history = chess.history({ verbose: true });
-    const replay = new Chess();
+    const { isStandardStart, fens } = extractPgnReplayData(pgn);
+    if (!isStandardStart) return {};
     let lastMatch: { eco: string; name: string } | null = null;
-    for (let i = 0; i < Math.min(history.length, 30); i++) {
-      replay.move(history[i]);
-      const found = lookupOpening(replay.fen());
+    for (let i = 1; i < Math.min(fens.length, 31); i++) {
+      const found = lookupOpening(fens[i]);
       if (found) lastMatch = found;
     }
     return lastMatch ? { eco: lastMatch.eco, name: lastMatch.name } : {};
@@ -242,7 +256,7 @@ export async function fetchChessComPlayerAndGames(
   usernameInput: string,
   targetCount = 25
 ): Promise<ChessComLookupResult> {
-  const username = usernameInput.trim().toLowerCase();
+  const username = normalizeChessComUsername(usernameInput);
   if (!username) throw new Error('Please enter a Chess.com username.');
 
   const profileRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}`);
@@ -406,7 +420,7 @@ export async function fetchLichessUserGames(
   usernameInput: string,
   max = 25
 ): Promise<ImportedGame[]> {
-  const username = usernameInput.trim();
+  const username = normalizeLichessUsername(usernameInput);
   if (!username) throw new Error('Please enter a Lichess username.');
 
   const url = `https://lichess.org/api/games/user/${encodeURIComponent(
@@ -507,27 +521,26 @@ export function parseRawPgn(
   source: 'pgn' | 'sample' = 'pgn',
   overrideId?: string
 ): ImportedGame {
-  const chess = new Chess();
+  let replayData;
   try {
-    chess.loadPgn(pgnText);
+    replayData = extractPgnReplayData(pgnText);
   } catch {
     throw new Error('Invalid PGN format. Make sure all moves are legal standard chess moves.');
   }
 
-  const history = chess.history();
-  if (history.length === 0) {
+  const { movesVerbose, headers, finalChess } = replayData;
+  if (movesVerbose.length === 0) {
     throw new Error('This PGN contains no moves.');
   }
 
-  const headers = chess.getHeaders();
   const headerResult = headers.Result?.trim();
 
   let result: '1-0' | '0-1' | '1/2-1/2' | null = null;
   if (headerResult === '1-0' || headerResult === '0-1' || headerResult === '1/2-1/2') {
     result = headerResult;
-  } else if (chess.isCheckmate()) {
-    result = chess.turn() === 'b' ? '1-0' : '0-1';
-  } else if (chess.isDraw()) {
+  } else if (finalChess.isCheckmate()) {
+    result = finalChess.turn() === 'b' ? '1-0' : '0-1';
+  } else if (finalChess.isDraw()) {
     result = '1/2-1/2';
   }
 
@@ -579,11 +592,11 @@ export function parseRawPgn(
       rating: blackRating,
     },
     result,
-    termination: headers.Termination || (chess.isCheckmate() ? 'Checkmate' : 'Finished'),
+    termination: headers.Termination || (finalChess.isCheckmate() ? 'Checkmate' : 'Finished'),
     timeClass: normalizeTimeClass(undefined, headers.TimeControl),
     timeControl: headers.TimeControl,
     endTime,
-    moveCount: Math.ceil(history.length / 2),
+    moveCount: Math.ceil(movesVerbose.length / 2),
     eco: opening.eco ?? headers.ECO,
     openingName: opening.name ?? headers.Opening,
   };

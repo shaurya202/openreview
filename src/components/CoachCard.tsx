@@ -3,7 +3,7 @@ import { Play, RotateCcw, SkipBack, SkipForward, X, CheckCircle2, HelpCircle } f
 import type { AnalyzedMove, PositionEval } from '../types/chess';
 import { CLASSIFICATION_META } from '../lib/classifications';
 import { ClassificationBadge } from './ClassificationBadge';
-import { formatEvalShort } from './EvalBar';
+import { formatEvalShort } from '../lib/formatEval';
 
 export interface VariationState {
   active: boolean;
@@ -20,6 +20,7 @@ export interface RetryState {
   status: 'prompt' | 'wrong' | 'solved' | 'revealed';
   feedback: string;
   attempts: number;
+  solvedMoveUci?: string;
 }
 
 interface CoachCardProps {
@@ -30,7 +31,8 @@ interface CoachCardProps {
   variation: VariationState | null;
   retry: RetryState | null;
   isAnalyzing: boolean;
-  onShowWhy: () => void;
+  onShowRefutation: () => void;
+  onPlayBestLine: () => void;
   onExitVariation: () => void;
   onStepVariation: (delta: number) => void;
   onStartRetry: () => void;
@@ -47,7 +49,8 @@ export const CoachCard: React.FC<CoachCardProps> = ({
   variation,
   retry,
   isAnalyzing,
-  onShowWhy,
+  onShowRefutation,
+  onPlayBestLine,
   onExitVariation,
   onStepVariation,
   onStartRetry,
@@ -118,7 +121,7 @@ export const CoachCard: React.FC<CoachCardProps> = ({
             <>
               <button
                 type="button"
-                onClick={onShowWhy}
+                onClick={onPlayBestLine}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#81b64c] hover:bg-[#91c75b] text-[#141411] transition-colors cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
@@ -235,8 +238,7 @@ export const CoachCard: React.FC<CoachCardProps> = ({
     move.classification === 'miss' ||
     move.classification === 'inaccuracy';
 
-  const hasShowWhy =
-    isRetryable && (move.refutationPvUci.length > 0 || move.bestPvUci.length > 0);
+  const hasRefutation = isRetryable && move.refutationPvUci.length > 0;
   const hasPlayBest = move.bestPvUci.length > 0;
 
   return (
@@ -266,7 +268,7 @@ export const CoachCard: React.FC<CoachCardProps> = ({
             {move.coach.summary}
           </p>
 
-          {(hasShowWhy || hasPlayBest || isRetryable) && (
+          {(hasRefutation || hasPlayBest || isRetryable) && (
             <div className="flex flex-wrap items-center gap-2 mt-3">
               {isRetryable && (
                 <button
@@ -279,14 +281,25 @@ export const CoachCard: React.FC<CoachCardProps> = ({
                 </button>
               )}
 
-              {(hasShowWhy || hasPlayBest) && (
+              {hasRefutation && (
                 <button
                   type="button"
-                  onClick={onShowWhy}
+                  onClick={onShowRefutation}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#e05a47]/18 hover:bg-[#e05a47]/28 text-[#ff9d91] border border-[#e05a47]/35 transition-colors cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Show Why
+                </button>
+              )}
+
+              {hasPlayBest && (
+                <button
+                  type="button"
+                  onClick={onPlayBestLine}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-[#eae8e4] border border-white/10 transition-colors cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  {isRetryable ? 'Show Why / Best Line' : 'Play Engine Line'}
+                  {isRetryable ? 'Best Line' : 'Play Engine Line'}
                 </button>
               )}
             </div>

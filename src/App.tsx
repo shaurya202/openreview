@@ -30,6 +30,7 @@ import { StockfishAnalyzer, detectEngineCapabilities } from './lib/stockfishEngi
 import { buildGameReview } from './lib/analysis';
 import { getCachedReview, saveCachedReview } from './lib/cache';
 import { formatPvWithNumbers, uciToMoveObj } from './lib/coach';
+import { extractPgnReplayData } from './lib/pgn';
 import { soundEngine, soundForSan } from './lib/sound';
 import { EvalBar } from './components/EvalBar';
 import { EvalGraph } from './components/EvalGraph';
@@ -66,19 +67,6 @@ const BOARD_THEMES: Record<
   },
 };
 
-function parseGameFens(pgn: string): { fens: string[]; movesVerbose: Move[] } {
-  const chess = new Chess();
-  chess.loadPgn(pgn);
-  const movesVerbose = chess.history({ verbose: true });
-  const replay = new Chess();
-  const fens = [replay.fen()];
-  for (const m of movesVerbose) {
-    replay.move(m);
-    fens.push(replay.fen());
-  }
-  return { fens, movesVerbose };
-}
-
 export function App() {
   const [selectedDepth, setSelectedDepth] = useState<AnalysisDepth>(16);
   const [boardTheme, setBoardTheme] = useState<BoardThemeKey>('green');
@@ -104,6 +92,7 @@ export function App() {
   const [selectedRetrySquare, setSelectedRetrySquare] = useState<Square | null>(null);
 
   const analyzerRef = useRef<StockfishAnalyzer | null>(null);
+  const reviewRunIdRef = useRef(0);
   const capabilities = useMemo(() => detectEngineCapabilities(), []);
 
   useEffect(() => {
@@ -117,12 +106,24 @@ export function App() {
   }, []);
 
   const gameFens = useMemo(() => {
-    if (!activeGame) return { fens: [], movesVerbose: [] as Move[] };
-    return parseGameFens(activeGame.pgn);
+    if (!activeGame) {
+      return {
+        initialFen: new Chess().fen(),
+        fens: [] as string[],
+        movesVerbose: [] as Move[],
+      };
+    }
+    const data = extractPgnReplayData(activeGame.pgn);
+    return {
+      initialFen: data.initialFen,
+      fens: data.fens,
+      movesVerbose: data.movesVerbose,
+    };
   }, [activeGame]);
 
   const startReview = useCallback(
     async (game: ImportedGame, depth: AnalysisDepth, forceReanalyze = false) => {
+      const runId = ++reviewRunIdRef.current;
       analyzerRef.current?.abort();
       setAutoPlay(false);
       setVariation(null);
@@ -131,12 +132,19 @@ export function App() {
       setAnalysisError(null);
       setShowImportModal(false);
 
+      const { fens } = extractPgnReplayData(game.pgn);
       setActiveGame(game);
       setOrientation(game.userSide === 'b' ? 'black' : 'white');
       setCurrentPly(0);
+      setReview(null);
+      setLivePositions([]);
+      setLoadedFromCache(false);
+      setIsAnalyzing(true);
+      setProgress({ done: 0, total: fens.length });
 
       if (!forceReanalyze) {
         const cached = await getCachedReview(game.id, depth);
+        if (runId !== reviewRunIdRef.current) return;
         if (cached) {
           setReview(cached);
           setLivePositions(cached.positions);
@@ -147,14 +155,6 @@ export function App() {
         }
       }
 
-      setReview(null);
-      setLivePositions([]);
-      setLoadedFromCache(false);
-      setIsAnalyzing(true);
-
-      const { fens } = parseGameFens(game.pgn);
-      setProgress({ done: 0, total: fens.length });
-
       if (!analyzerRef.current) {
         analyzerRef.current = new StockfishAnalyzer();
       }
@@ -164,6 +164,7 @@ export function App() {
           pgn: game.pgn,
           depth,
           onProgress: (done, total, latestEval) => {
+            if (runId !== reviewRunIdRef.current) return;
             setProgress({ done, total });
             setLivePositions((prev) => {
               const next = [...prev];
@@ -173,12 +174,14 @@ export function App() {
           },
         });
 
+        if (runId !== reviewRunIdRef.current) return;
         const built = buildGameReview({ game, depth, positions });
         setReview(built);
         setLivePositions(positions);
         setIsAnalyzing(false);
         await saveCachedReview(built);
       } catch (err) {
+        if (runId !== reviewRunIdRef.current) return;
         if (err instanceof Error && err.message === 'Analysis aborted') {
           return;
         }
@@ -192,9 +195,11 @@ export function App() {
   );
 
   const handleOpenCachedGame = useCallback(async (gameId: string) => {
-    const cached = await getCachedReview(gameId);
-    if (!cached) return;
+    const runId = ++reviewRunIdRef.current;
     analyzerRef.current?.abort();
+    const cached = await getCachedReview(gameId);
+    if (runId !== reviewRunIdRef.current || !cached) return;
+
     setAutoPlay(false);
     setVariation(null);
     setRetry(null);
@@ -209,6 +214,24 @@ export function App() {
     setLivePositions(cached.positions);
     setLoadedFromCache(true);
     setIsAnalyzing(false);
+    setProgress({ done: cached.positions.length, total: cached.positions.length });
+    setCurrentPly(0);
+  }, []);
+
+  const handleReturnHome = useCallback(() => {
+    reviewRunIdRef.current++;
+    analyzerRef.current?.abort();
+    setAutoPlay(false);
+    setVariation(null);
+    setRetry(null);
+    setSelectedRetrySquare(null);
+    setAnalysisError(null);
+    setShowImportModal(false);
+    setIsAnalyzing(false);
+    setLoadedFromCache(false);
+    setReview(null);
+    setLivePositions([]);
+    setActiveGame(null);
     setCurrentPly(0);
   }, []);
 
@@ -221,6 +244,9 @@ export function App() {
       setRetry(null);
       setSelectedRetrySquare(null);
       setCurrentPly(clamped);
+      if (clamped >= totalPlies) {
+        setAutoPlay(false);
+      }
 
       if (playAudio && clamped > 0) {
         const analyzed = review?.moves[clamped - 1];
@@ -276,11 +302,7 @@ export function App() {
 
   // Auto-play timer
   useEffect(() => {
-    if (!autoPlay) return;
-    if (currentPly >= totalPlies) {
-      setAutoPlay(false);
-      return;
-    }
+    if (!autoPlay || currentPly >= totalPlies) return;
     const id = setTimeout(() => {
       jumpToPly(currentPly + 1, true);
     }, 950);
@@ -291,20 +313,40 @@ export function App() {
   const activeMove: AnalyzedMove | null =
     review && currentPly > 0 ? review.moves[currentPly - 1] ?? null : null;
 
-  const handleShowWhy = useCallback(() => {
+  const handleShowRefutation = useCallback(() => {
     if (!activeMove) return;
     setAutoPlay(false);
     setRetry(null);
 
-    const useBest = activeMove.bestPvUci.length > 0;
-    const pv = useBest ? activeMove.bestPvUci.slice(0, 4) : activeMove.refutationPvUci.slice(0, 4);
-    const baseFen = useBest ? activeMove.fenBefore : activeMove.fenAfter;
+    const pv = activeMove.refutationPvUci.slice(0, 4);
+    const baseFen = activeMove.fenAfter;
     if (pv.length === 0) return;
 
     const fmt = formatPvWithNumbers(baseFen, pv, 4);
     setVariation({
       active: true,
-      label: useBest ? 'Best Engine Line' : 'Opponent Refutation',
+      label: 'Why It Fails · Opponent Refutation',
+      baseFen,
+      pvUci: pv,
+      stepIndex: 1,
+      sanMoves: fmt.sanMoves,
+    });
+    soundEngine.play('move');
+  }, [activeMove]);
+
+  const handlePlayBestLine = useCallback(() => {
+    if (!activeMove) return;
+    setAutoPlay(false);
+    setRetry(null);
+
+    const pv = activeMove.bestPvUci.slice(0, 4);
+    const baseFen = activeMove.fenBefore;
+    if (pv.length === 0) return;
+
+    const fmt = formatPvWithNumbers(baseFen, pv, 4);
+    setVariation({
+      active: true,
+      label: 'Best Engine Line',
       baseFen,
       pvUci: pv,
       stepIndex: 1,
@@ -348,20 +390,6 @@ export function App() {
         return false;
       }
 
-      const chess = new Chess(activeMove.fenBefore);
-      let playedMove = null;
-      try {
-        playedMove = chess.move({
-          from: sourceSquare as Square,
-          to: targetSquare as Square,
-          promotion: 'q',
-        });
-      } catch {
-        return false;
-      }
-      if (!playedMove) return false;
-
-      const playedUci = `${playedMove.from}${playedMove.to}${playedMove.promotion ?? ''}`;
       const evalBefore = review?.positions[activeMove.ply - 1];
       const acceptedMoves = new Set<string>();
       if (activeMove.bestMoveUci) acceptedMoves.add(activeMove.bestMoveUci);
@@ -375,6 +403,25 @@ export function App() {
         }
       }
 
+      const chess = new Chess(activeMove.fenBefore);
+      const candidates = chess
+        .moves({ verbose: true })
+        .filter((m) => m.from === sourceSquare && m.to === targetSquare);
+      if (candidates.length === 0) return false;
+
+      const matchedCandidate = candidates.find((m) =>
+        acceptedMoves.has(`${m.from}${m.to}${m.promotion ?? ''}`)
+      );
+      const chosen =
+        matchedCandidate ??
+        candidates.find((m) => !m.promotion || m.promotion === 'q') ??
+        candidates[0];
+
+      const playedMove = chess.move(chosen);
+      if (!playedMove) return false;
+
+      const playedUci = `${playedMove.from}${playedMove.to}${playedMove.promotion ?? ''}`;
+
       if (acceptedMoves.has(playedUci) || playedUci === activeMove.bestMoveUci) {
         soundEngine.play('success');
         setRetry({
@@ -382,6 +429,7 @@ export function App() {
           status: 'solved',
           feedback: `Spot on! ${playedMove.san} is the best move in this position.`,
           attempts: retry.attempts + 1,
+          solvedMoveUci: playedUci,
         });
         setSelectedRetrySquare(null);
         return true;
@@ -509,15 +557,22 @@ export function App() {
       let fen = activeMove.fenBefore;
       const arrows: Arrow[] = [];
 
-      if ((retry.status === 'solved' || retry.status === 'revealed') && activeMove.bestMoveUci) {
+      const displayMoveUci =
+        retry.status === 'solved'
+          ? (retry.solvedMoveUci ?? activeMove.bestMoveUci)
+          : retry.status === 'revealed'
+            ? activeMove.bestMoveUci
+            : null;
+
+      if (displayMoveUci && displayMoveUci.length >= 4) {
         const c = new Chess(activeMove.fenBefore);
-        const m = c.move(uciToMoveObj(activeMove.bestMoveUci));
+        const m = c.move(uciToMoveObj(displayMoveUci));
         if (m) {
           fen = c.fen();
         }
         arrows.push({
-          startSquare: activeMove.bestMoveUci.slice(0, 2),
-          endSquare: activeMove.bestMoveUci.slice(2, 4),
+          startSquare: displayMoveUci.slice(0, 2),
+          endSquare: displayMoveUci.slice(2, 4),
           color: 'rgba(129, 182, 76, 0.9)',
         });
       }
@@ -533,10 +588,10 @@ export function App() {
     }
 
     // 3. Normal game review state
-    const fen = gameFens.fens[currentPly] ?? new Chess().fen();
+    const fen = gameFens.fens[currentPly] ?? gameFens.initialFen;
     const moveObj = currentPly > 0 ? gameFens.movesVerbose[currentPly - 1] : null;
-    const lastFrom = moveObj ? (moveObj as { from: string }).from : null;
-    const lastTo = moveObj ? (moveObj as { to: string }).to : null;
+    const lastFrom = moveObj ? moveObj.from : null;
+    const lastTo = moveObj ? moveObj.to : null;
 
     const arrows: Arrow[] = [];
     if (activeMove) {
@@ -581,6 +636,19 @@ export function App() {
 
   const boardChess = useMemo(() => new Chess(boardDisplay.fen), [boardDisplay.fen]);
   const theme = BOARD_THEMES[boardTheme];
+
+  const retryLegalTargets = useMemo(() => {
+    const map = new Map<string, boolean>();
+    if (!retry?.active || retry.status === 'solved' || retry.status === 'revealed') {
+      return map;
+    }
+    if (!selectedRetrySquare) return map;
+    const moves = boardChess.moves({ square: selectedRetrySquare, verbose: true });
+    for (const m of moves) {
+      map.set(m.to, Boolean(m.captured));
+    }
+    return map;
+  }, [retry, selectedRetrySquare, boardChess]);
 
   const chessboardOptions: ChessboardOptions = useMemo(() => {
     const canInteract = Boolean(
@@ -632,6 +700,8 @@ export function App() {
         const isLastHighlight =
           square === boardDisplay.lastFrom || square === boardDisplay.lastTo;
         const isRetrySelected = canInteract && square === selectedRetrySquare;
+        const hasLegalTarget = canInteract && retryLegalTargets.has(square);
+        const isCaptureTarget = retryLegalTargets.get(square) === true;
         const showBadge =
           square === boardDisplay.badgeSquare && boardDisplay.badgeClassification;
 
@@ -649,6 +719,15 @@ export function App() {
             }}
           >
             {children}
+            {hasLegalTarget && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                {isCaptureTarget ? (
+                  <span className="w-[84%] h-[84%] rounded-full border-[4px] border-black/25" />
+                ) : (
+                  <span className="w-[28%] h-[28%] rounded-full bg-black/25" />
+                )}
+              </div>
+            )}
             {showBadge && boardDisplay.badgeClassification && (
               <div className="pointer-events-none absolute top-[2px] right-[2px] z-30">
                 <ClassificationBadge
@@ -667,6 +746,7 @@ export function App() {
     theme,
     retry,
     selectedRetrySquare,
+    retryLegalTargets,
     boardChess,
     attemptRetryMove,
   ]);
@@ -680,6 +760,7 @@ export function App() {
 
   const progressPct =
     progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  const activeDepth = isAnalyzing ? selectedDepth : review?.depth;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#161512] text-[#eae8e4]">
@@ -689,9 +770,8 @@ export function App() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => {
-                if (activeGame) setShowImportModal(false);
-              }}
+              onClick={handleReturnHome}
+              title="Return to OpenReview Home"
               className="flex items-center gap-2.5 text-left cursor-pointer"
             >
               <span className="w-8 h-8 rounded-lg bg-[#81b64c] text-[#141411] flex items-center justify-center shadow-sm">
@@ -704,7 +784,7 @@ export function App() {
                   OpenReview
                 </span>
                 <span className="hidden sm:inline-block ml-2 text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/6 text-[#a5a095]">
-                  \$0 · Client-Side
+                  $0 · Client-Side
                 </span>
               </div>
             </button>
@@ -930,7 +1010,11 @@ export function App() {
               {/* Analysis Depth & Cache Status Strip */}
               <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1e1d1a] border border-white/10 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  {loadedFromCache ? (
+                  {analysisError ? (
+                    <span className="font-semibold text-[#ff8e8b]">
+                      Analysis failed
+                    </span>
+                  ) : loadedFromCache ? (
                     <span className="inline-flex items-center gap-1 font-bold text-[#2ee5dc]">
                       <Zap className="w-3.5 h-3.5" />
                       Loaded from IndexedDB (0ms)
@@ -939,9 +1023,13 @@ export function App() {
                     <span className="font-semibold text-[#a6d156]">
                       Analyzing · Depth {selectedDepth}
                     </span>
-                  ) : (
+                  ) : review ? (
                     <span className="font-semibold text-[#cfcbc2]">
-                      Reviewed · Depth {review?.depth ?? selectedDepth}
+                      Reviewed · Depth {review.depth}
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-[#9c968b]">
+                      Analysis stopped
                     </span>
                   )}
                 </div>
@@ -958,7 +1046,7 @@ export function App() {
                         }
                       }}
                       className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold transition-colors cursor-pointer ${
-                        (review?.depth ?? selectedDepth) === d
+                        activeDepth === d
                           ? 'bg-[#81b64c] text-[#141411]'
                           : 'bg-white/5 text-[#9c968b] hover:text-white'
                       }`}
@@ -981,6 +1069,7 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => {
+                          reviewRunIdRef.current++;
                           analyzerRef.current?.abort();
                           setIsAnalyzing(false);
                         }}
@@ -1014,7 +1103,8 @@ export function App() {
                 variation={variation}
                 retry={retry}
                 isAnalyzing={isAnalyzing}
-                onShowWhy={handleShowWhy}
+                onShowRefutation={handleShowRefutation}
+                onPlayBestLine={handlePlayBestLine}
                 onExitVariation={() => setVariation(null)}
                 onStepVariation={handleStepVariation}
                 onStartRetry={handleStartRetry}

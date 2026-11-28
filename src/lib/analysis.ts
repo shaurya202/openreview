@@ -14,6 +14,7 @@ import type {
 } from '../types/chess';
 import { lookupOpening } from './eco';
 import { generateCoachExplanation, oppositeColor, uciToMoveObj } from './coach';
+import { extractPgnReplayData } from './pgn';
 
 const MAT_VALUE: Record<PieceSymbol, number> = {
   p: 1,
@@ -22,6 +23,15 @@ const MAT_VALUE: Record<PieceSymbol, number> = {
   r: 5,
   q: 9,
   k: 0,
+};
+
+const ATTACK_VALUE: Record<PieceSymbol, number> = {
+  p: 1,
+  n: 3,
+  b: 3,
+  r: 5,
+  q: 9,
+  k: 100,
 };
 
 export function mateToCp(mate: number): number {
@@ -90,13 +100,83 @@ export function detectPhase(chess: Chess, ply: number): GamePhase {
   return 'middlegame';
 }
 
+function flipTurnFen(fen: string): string {
+  const parts = fen.split(' ');
+  parts[1] = parts[1] === 'w' ? 'b' : 'w';
+  parts[3] = '-';
+  return parts.join(' ');
+}
+
+function maxImmediateLossBySquare(chessPos: Chess, defenderColor: Color): Map<Square, number> {
+  const enemy = oppositeColor(defenderColor);
+  const netMatBefore = getSideMaterial(chessPos, defenderColor) - getSideMaterial(chessPos, enemy);
+  const lossBySquare = new Map<Square, number>();
+
+  try {
+    const flipped = flipTurnFen(chessPos.fen());
+    const simBase = new Chess(flipped);
+    const enemyMoves = simBase.moves({ verbose: true });
+
+    for (const em of enemyMoves) {
+      if (!em.captured) continue;
+      const sim = new Chess(simBase.fen());
+      sim.move(em);
+      const netAfterEnemyCap = getSideMaterial(sim, defenderColor) - getSideMaterial(sim, enemy);
+      const dropAfterEnemyCap = netMatBefore - netAfterEnemyCap;
+
+      let bestRecaptureGain = 0;
+      for (const r of sim.moves({ verbose: true })) {
+        if (r.to === em.to && r.captured) {
+          bestRecaptureGain = Math.max(bestRecaptureGain, MAT_VALUE[r.captured]);
+        }
+      }
+
+      const netExchangeLoss = dropAfterEnemyCap - bestRecaptureGain;
+      if (netExchangeLoss > (lossBySquare.get(em.to) ?? 0)) {
+        lossBySquare.set(em.to, netExchangeLoss);
+      }
+    }
+    return lossBySquare;
+  } catch {
+    // Flipping turn throws when defenderColor is currently in check; fall back to attacker/defender scan
+    const board = chessPos.board();
+    for (let r = 0; r < 8; r++) {
+      for (let f = 0; f < 8; f++) {
+        const cell = board[r][f];
+        if (!cell || cell.color !== defenderColor || cell.type === 'k') continue;
+        const sq = cell.square;
+        const attackers = chessPos.attackers(sq, enemy);
+        if (attackers.length === 0) continue;
+
+        const defenders = chessPos.attackers(sq, defenderColor);
+        if (defenders.length === 0) {
+          lossBySquare.set(sq, MAT_VALUE[cell.type]);
+          continue;
+        }
+
+        let minAttackerVal = 999;
+        for (const aSq of attackers) {
+          const aPiece = chessPos.get(aSq);
+          if (aPiece && ATTACK_VALUE[aPiece.type] < minAttackerVal) {
+            minAttackerVal = ATTACK_VALUE[aPiece.type];
+          }
+        }
+        if (minAttackerVal < MAT_VALUE[cell.type]) {
+          lossBySquare.set(sq, MAT_VALUE[cell.type] - minAttackerVal);
+        }
+      }
+    }
+    return lossBySquare;
+  }
+}
+
 /**
  * Checks whether a move is a genuine Brilliant (!!) sacrifice:
  * - Played move is MultiPV 1 or within 1.5% winPct of best
  * - Position before isn't already completely won (winPctBefore < 92)
  * - Position after stays winning/equal (winPctAfter >= 48)
  * - Intentionally leaves a piece en prise or sacrifices >= 2 points of static material
- *   not immediately recouped via a simple equal trade.
+ *   not immediately recouped via a simple equal trade, and not merely a pre-existing hanging piece.
  */
 export function isBrilliantSacrifice(params: {
   chessBefore: Chess;
@@ -133,21 +213,25 @@ export function isBrilliantSacrifice(params: {
     if (MAT_VALUE[captured] >= MAT_VALUE[piece]) return false;
   }
 
-  // Exclude standard equal piece trades (e.g. Qxc3 or Nxd5 on defended square where material is equal)
-  if (captured && MAT_VALUE[captured] >= MAT_VALUE[piece]) {
-    // Only still check if ANOTHER piece is left hanging on a different square
-  }
+  const isEqualOrWinningCaptureOnTo = Boolean(
+    captured && MAT_VALUE[captured] >= MAT_VALUE[piece]
+  );
 
   const enemy = oppositeColor(color);
   const netMatBefore = getSideMaterial(chessBefore, color) - getSideMaterial(chessBefore, enemy);
+  const lossBySquareBefore = maxImmediateLossBySquare(chessBefore, color);
 
-  // Simulate any immediate legal capture by enemy on `to` or on any hanging friendly piece
+  // Simulate any immediate legal capture by enemy on `to` or on an off-square >= 3pt hanging piece
   const enemyMoves = chessAfter.moves({ verbose: true });
   let bestEnemyImmediateGain = 0;
 
   for (const em of enemyMoves) {
     if (!em.captured) continue;
-    // Try enemy capture and check if mover can recapture cleanly
+
+    if (em.to === to && isEqualOrWinningCaptureOnTo) {
+      continue;
+    }
+
     const sim = new Chess(chessAfter.fen());
     sim.move(em);
     const netAfterEnemyCap = getSideMaterial(sim, color) - getSideMaterial(sim, enemy);
@@ -163,24 +247,28 @@ export function isBrilliantSacrifice(params: {
     }
 
     const netExchangeLoss = dropAfterEnemyCap - bestRecaptureGain;
-    // Also: if enemy captures on `to` and we sacrificed >= 2 material net (e.g. Bxf7+ Kxf7, or Rxh6 gxh6, or Nxd5 leaving Q hanging)
-    if (netExchangeLoss >= 2) {
-      bestEnemyImmediateGain = Math.max(bestEnemyImmediateGain, netExchangeLoss);
+
+    if (em.to === to) {
+      if (netExchangeLoss >= 2) {
+        bestEnemyImmediateGain = Math.max(bestEnemyImmediateGain, netExchangeLoss);
+      }
+    } else {
+      // Off-square hanging piece must be >= 3pt (minor/major) and newly created/worsened
+      if (MAT_VALUE[em.captured] < 3) continue;
+      const lossBefore = lossBySquareBefore.get(em.to) ?? 0;
+      if (netExchangeLoss > lossBefore + 1.5 && netExchangeLoss >= 2) {
+        bestEnemyImmediateGain = Math.max(bestEnemyImmediateGain, netExchangeLoss);
+      }
     }
   }
 
-  // Also check direct sacrifice capture where piece value > captured value + 1.5 and destination is attacked
   if (captured && MAT_VALUE[piece] - MAT_VALUE[captured] >= 2) {
     if (chessAfter.isAttacked(to, enemy) && bestEnemyImmediateGain >= 2) {
       return true;
     }
   }
 
-  if (bestEnemyImmediateGain >= 2) {
-    return true;
-  }
-
-  return false;
+  return bestEnemyImmediateGain >= 2;
 }
 
 export function classifyMove(params: {
@@ -324,13 +412,11 @@ export function buildGameReview(params: {
   positions: PositionEval[];
 }): GameReviewResult {
   const { game, depth, positions } = params;
-  const chess = new Chess();
-  chess.loadPgn(game.pgn);
-  const history = chess.history({ verbose: true });
+  const { initialFen, isStandardStart, movesVerbose: history } = extractPgnReplayData(game.pgn);
 
-  const replay = new Chess();
+  const replay = new Chess(initialFen);
   const analyzedMoves: AnalyzedMove[] = [];
-  let stillInBook = true;
+  let stillInBook = isStandardStart;
   let lastOpeningEco = game.eco;
   let lastOpeningName = game.openingName;
 

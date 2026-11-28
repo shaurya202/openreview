@@ -1,6 +1,6 @@
 # OpenReview
 
-**OpenReview** is a 100% client-side Chess.com & Lichess Game Review and Tactical Coach web app built with React, TypeScript, Vite, Tailwind CSS, `chess.js`, `react-chessboard`, `idb-keyval`, and **Stockfish 19 Lite NNUE WASM**—with zero LLM API calls, zero backend servers, and \$0.00 ongoing cost.
+**OpenReview** is a 100% client-side Chess.com & Lichess Game Review and Tactical Coach web app built with React, TypeScript, Vite, Tailwind CSS, `chess.js`, `react-chessboard`, `idb-keyval`, and **Stockfish 19 Lite NNUE WASM**—with zero LLM API calls, zero backend servers, and $0.00 ongoing cost.
 
 ## Features
 

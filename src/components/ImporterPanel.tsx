@@ -119,8 +119,14 @@ export const ImporterPanel: React.FC<ImporterPanelProps> = ({
   };
 
   useEffect(() => {
-    void refreshCachedList();
+    let cancelled = false;
+    void listCachedReviews().then((items) => {
+      if (!cancelled) {
+        setCachedReviews(items);
+      }
+    });
     return () => {
+      cancelled = true;
       avatarAbortRef.current?.abort();
     };
   }, []);
@@ -203,7 +209,8 @@ export const ImporterPanel: React.FC<ImporterPanelProps> = ({
     setChessComProfile(null);
 
     try {
-      if (/lichess\.org\//i.test(query)) {
+      const isProfileUrl = /lichess\.org\/@\//i.test(query);
+      if (!isProfileUrl && /lichess\.org\//i.test(query)) {
         const single = await importFromPasteInput(query);
         onSelectGame(single);
         return;
@@ -252,7 +259,7 @@ export const ImporterPanel: React.FC<ImporterPanelProps> = ({
               </h1>
               <p className="text-sm text-[#a5a095] mt-1.5 max-w-2xl">
                 Powered by Stockfish 19 Lite NNUE WASM, Lichess win-probability accuracy, and a
-                deterministic tactical Coach—zero servers, zero LLM calls, \$0.00 forever.
+                deterministic tactical Coach—zero servers, zero LLM calls, $0.00 forever.
               </p>
             </div>
 
