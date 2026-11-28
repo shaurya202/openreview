@@ -74,11 +74,15 @@ export function App() {
 
   const [activeGame, setActiveGame] = useState<ImportedGame | null>(null);
   const [review, setReview] = useState<GameReviewResult | null>(null);
-  const [livePositions, setLivePositions] = useState<PositionEval[]>([]);
+  const [livePositions, setLivePositions] = useState<(PositionEval | null)[]>([]);
   const [loadedFromCache, setLoadedFromCache] = useState(false);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  const [progress, setProgress] = useState<{
+    done: number;
+    total: number;
+    workersUsed: number;
+  }>({ done: 0, total: 0, workersUsed: 1 });
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const [currentPly, setCurrentPly] = useState(0);
@@ -136,10 +140,14 @@ export function App() {
       setOrientation(game.userSide === 'b' ? 'black' : 'white');
       setCurrentPly(0);
       setReview(null);
-      setLivePositions([]);
+      setLivePositions(new Array<PositionEval | null>(fens.length).fill(null));
       setLoadedFromCache(false);
       setIsAnalyzing(true);
-      setProgress({ done: 0, total: fens.length });
+      setProgress({
+        done: 0,
+        total: fens.length,
+        workersUsed: analyzerRef.current?.getPoolSize() ?? 1,
+      });
 
       if (!forceReanalyze) {
         const cached = await getCachedReview(game.id, depth);
@@ -149,7 +157,11 @@ export function App() {
           setLivePositions(cached.positions);
           setLoadedFromCache(true);
           setIsAnalyzing(false);
-          setProgress({ done: cached.positions.length, total: cached.positions.length });
+          setProgress({
+            done: cached.positions.length,
+            total: cached.positions.length,
+            workersUsed: 1,
+          });
           return;
         }
       }
@@ -162,12 +174,12 @@ export function App() {
         const positions = await analyzerRef.current.analyzeGame({
           pgn: game.pgn,
           depth,
-          onProgress: (done, total, latestEval) => {
+          onProgress: ({ done, total, index, latestEval, workersUsed }) => {
             if (runId !== reviewRunIdRef.current) return;
-            setProgress({ done, total });
+            setProgress({ done, total, workersUsed });
             setLivePositions((prev) => {
-              const next = [...prev];
-              next[done - 1] = latestEval;
+              const next = prev.length === total ? [...prev] : new Array<PositionEval | null>(total).fill(null);
+              next[index] = latestEval;
               return next;
             });
           },
@@ -213,7 +225,7 @@ export function App() {
     setLivePositions(cached.positions);
     setLoadedFromCache(true);
     setIsAnalyzing(false);
-    setProgress({ done: cached.positions.length, total: cached.positions.length });
+    setProgress({ done: cached.positions.length, total: cached.positions.length, workersUsed: 1 });
     setCurrentPly(0);
   }, []);
 
@@ -632,6 +644,15 @@ export function App() {
   const currentEval: PositionEval | null =
     review?.positions[currentPly] ?? livePositions[currentPly] ?? null;
 
+  const livePrefix = useMemo(() => {
+    const out: PositionEval[] = [];
+    for (const p of livePositions) {
+      if (!p) break;
+      out.push(p);
+    }
+    return out;
+  }, [livePositions]);
+
   const boardChess = useMemo(() => new Chess(boardDisplay.fen), [boardDisplay.fen]);
   const theme = BOARD_THEMES[boardTheme];
 
@@ -996,6 +1017,9 @@ export function App() {
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#dcd9d2]">
                         Analyzing position {progress.done} of {progress.total}
+                        {progress.workersUsed > 1 && (
+                          <span className="text-[#8b8780]"> · {progress.workersUsed} workers</span>
+                        )}
                       </span>
                       <div className="flex items-center gap-2">
                         <span className="font-mono tabular-nums font-semibold text-[#81b64c]">
@@ -1059,24 +1083,9 @@ export function App() {
                 />
 
                 {/* Evaluation Graph */}
-                {(review?.positions.length || livePositions.length > 1) && (
+                {(review?.positions.length || livePrefix.length > 1) && (
                   <EvalGraph
-                    positions={
-                      review?.positions ??
-                      livePositions.map(
-                        (p, i) =>
-                          p ?? {
-                            fen: gameFens.fens[i] ?? '',
-                            depth: selectedDepth,
-                            lines: [],
-                            bestMoveUci: null,
-                            evalWhiteCp: 0,
-                            mateWhite: null,
-                            winPctMover: 50,
-                            winPctWhite: 50,
-                          }
-                      )
-                    }
+                    positions={review?.positions ?? livePrefix}
                     moves={review?.moves ?? []}
                     currentPly={currentPly}
                     onSelectPly={(ply) => jumpToPly(ply, false)}

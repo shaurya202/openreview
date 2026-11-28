@@ -20,7 +20,13 @@ import {
   SAMPLE_GAMES,
 } from '../importers';
 import { extractPgnReplayData } from '../pgn';
-import { parseUciInfoLine } from '../stockfishEngine';
+import {
+  detectPoolSize,
+  evaluateTerminalPosition,
+  parseUciInfoLine,
+  planGamePass1,
+  StockfishAnalyzer,
+} from '../stockfishEngine';
 
 describe('ECO Opening Book', () => {
   it('bundles 3,000+ opening lines including Evans Gambit', () => {
@@ -466,4 +472,145 @@ describe('Brilliant Precision, Check Fallback, Custom FEN & Eval Formatting', ()
     expect(formatEvalShort(10000, null, true, 'b')).toBe('1-0');
   });
 });
+
+describe('Parallel Stockfish Pool & Smart Planning', () => {
+  it('scales worker pool size sensibly with CPU cores and memory', () => {
+    expect(detectPoolSize(1, 8)).toBe(1);
+    expect(detectPoolSize(2, 8)).toBe(2);
+    expect(detectPoolSize(4, 8)).toBe(3);
+    expect(detectPoolSize(8, 16)).toBe(6);
+    expect(detectPoolSize(8, 4)).toBe(3);
+  });
+
+  it('fast-tracks book positions while preserving full depth for first non-book evalBefore and terminal shortcuts', () => {
+    const pgn = `[White "A"]
+[Black "B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 h6 4. Bxf7+ Kxf7 1-0`;
+    const plan = planGamePass1(pgn, 16);
+    // 1. e4 (0), 1...e5 (1), 2. Nf3 (2), 2...Nc6 (3), 3. Bc4 (4) are in eco.json -> bookEndIdx >= 5
+    expect(plan.bookEndIdx).toBeGreaterThanOrEqual(5);
+    expect(plan.pass1Depths[0]).toBe(10);
+    expect(plan.pass1Depths[plan.bookEndIdx - 1]).toBe(10);
+    // Position at bookEndIdx is evalBefore of the first non-book move -> full depth 16
+    expect(plan.pass1Depths[plan.bookEndIdx]).toBe(16);
+
+    // Scholar's mate ending is detected as terminal without engine work
+    const matePgn = `[Result "1-0"]
+
+1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0`;
+    const matePlan = planGamePass1(matePgn, 16);
+    expect(matePlan.terminalEvals[matePlan.fens.length - 1]?.evalWhiteCp).toBe(10000);
+    expect(evaluateTerminalPosition(matePlan.fens[0], 16)).toBeNull();
+  });
+
+  it('runs parallel workers, deduplicates repeated FENs, and triggers selective MultiPV 2 cleanly', async () => {
+    const origWorker = globalThis.Worker;
+    const origNav = globalThis.navigator;
+
+    const searches: Array<{ fen: string; depth: number; multipv: number; workerId: number }> = [];
+    let workerSeq = 0;
+
+    class MockWorker {
+      id = ++workerSeq;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: ((err: { message?: string }) => void) | null = null;
+      multipv = 2;
+      currentFen = '';
+
+      postMessage(cmd: string) {
+        if (cmd === 'uci') {
+          queueMicrotask(() => this.onmessage?.({ data: 'uciok' }));
+        } else if (cmd.startsWith('setoption name MultiPV value ')) {
+          this.multipv = Number(cmd.split(' ').pop());
+        } else if (cmd === 'isready') {
+          queueMicrotask(() => this.onmessage?.({ data: 'readyok' }));
+        } else if (cmd.startsWith('position fen ')) {
+          this.currentFen = cmd.slice('position fen '.length);
+        } else if (cmd.startsWith('go depth ')) {
+          const depth = Number(cmd.slice('go depth '.length));
+          const fen = this.currentFen;
+          const multipv = this.multipv;
+          searches.push({ fen, depth, multipv, workerId: this.id });
+
+          setTimeout(() => {
+            const c = new Chess(fen);
+            const moves = c.moves({ verbose: true });
+            const best = moves[0] ? `${moves[0].from}${moves[0].to}${moves[0].promotion ?? ''}` : 'a2a3';
+            const second = moves[1] ? `${moves[1].from}${moves[1].to}${moves[1].promotion ?? ''}` : best;
+
+            // Make ply after 4. Rg1 return a worse score to simulate a mistake triggering MultiPV 2 on move 4
+            const cp1 = fen.includes('6R1') || fen.includes('5R2') ? -300 : 35;
+            this.onmessage?.({
+              data: `info depth ${depth} multipv 1 score cp ${cp1} nodes 500 pv ${best}`,
+            });
+            if (multipv === 2) {
+              this.onmessage?.({
+                data: `info depth ${depth} multipv 2 score cp ${cp1 - 200} nodes 500 pv ${second}`,
+              });
+            }
+            this.onmessage?.({ data: `bestmove ${best}` });
+          }, 5);
+        }
+      }
+
+      terminate() {
+        // no-op
+      }
+    }
+
+    Object.defineProperty(globalThis, 'Worker', { value: MockWorker, configurable: true });
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { hardwareConcurrency: 6 },
+      configurable: true,
+    });
+
+    try {
+      // Custom FEN endgame with a repetition so identical FENs appear twice
+      const pgn = `[SetUp "1"]
+[FEN "4k3/8/8/8/8/8/R7/4K3 w - - 0 1"]
+[Result "1/2-1/2"]
+
+1. Rf2 Ke7 2. Ra2 Ke8 3. Rf2 1/2-1/2`;
+
+      const analyzer = new StockfishAnalyzer();
+      const updates: number[] = [];
+      const evals = await analyzer.analyzeGame({
+        pgn,
+        depth: 16,
+        onProgress: ({ done, total, index, workersUsed }) => {
+          expect(workersUsed).toBeGreaterThan(1);
+          expect(done).toBeLessThanOrEqual(total);
+          updates.push(done);
+          void index;
+        },
+      });
+
+      expect(evals).toHaveLength(6);
+      expect(updates[updates.length - 1]).toBe(6);
+
+      // Verify progress never goes backwards
+      for (let i = 1; i < updates.length; i++) {
+        expect(updates[i]).toBeGreaterThanOrEqual(updates[i - 1]);
+      }
+
+      // Unique FENs in the 6-position repetition game < 6, so Pass 1 deduplicates FENs
+      const pass1Count = searches.filter((s) => s.multipv === 1).length;
+      expect(pass1Count).toBeLessThan(6);
+      // Multiple workers picked up tasks concurrently
+      expect(new Set(searches.map((s) => s.workerId)).size).toBeGreaterThan(1);
+      // Verify at least one candidate triggered MultiPV 2 (e.g., top move on move 1 with winPct < 92)
+      const pass2Count = searches.filter((s) => s.multipv === 2).length;
+      expect(pass2Count).toBeGreaterThan(0);
+      expect(pass2Count).toBeLessThan(6);
+
+      analyzer.dispose();
+    } finally {
+      Object.defineProperty(globalThis, 'Worker', { value: origWorker, configurable: true });
+      Object.defineProperty(globalThis, 'navigator', { value: origNav, configurable: true });
+    }
+  });
+});
+
 
