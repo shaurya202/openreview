@@ -33,52 +33,50 @@ export const MoveList: React.FC<MoveListProps> = ({
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col">
       {openingName && (
-        <div className="px-3 py-2 mb-2 rounded-lg bg-[#1a1916] border border-white/8 text-xs flex items-center gap-2">
+        <div className="px-4 py-2.5 border-b border-[#383531] text-xs flex items-center gap-2 bg-[#211f1c]">
           {openingEco && (
-            <span className="font-mono font-bold px-1.5 py-0.5 rounded bg-[#a88865]/20 text-[#cfa97e] shrink-0">
+            <span className="font-mono font-bold text-[#b8b4ad] shrink-0">
               {openingEco}
             </span>
           )}
-          <span className="text-[#d8d4cc] font-medium truncate">{openingName}</span>
+          <span className="text-[#f1f1ef] font-medium truncate">{openingName}</span>
         </div>
       )}
 
-      <div className="bg-[#1a1916] border border-white/8 rounded-xl overflow-hidden flex-1">
-        <div className="max-h-[340px] overflow-y-auto divide-y divide-white/[0.04]">
-          {rows.map((row) => (
-            <div
-              key={row.moveNumber}
-              className="grid grid-cols-[40px_1fr_1fr] items-center text-xs"
-            >
-              <span className="font-mono text-[11px] text-[#7c776d] px-2.5 py-1.5 bg-black/15">
-                {row.moveNumber}.
-              </span>
+      <div className="divide-y divide-[#383531]/50">
+        {rows.map((row) => (
+          <div
+            key={row.moveNumber}
+            className="grid grid-cols-[44px_1fr_1fr] items-center text-[13px] odd:bg-[#211f1c]/45"
+          >
+            <span className="font-mono tabular-nums text-[12px] text-[#8b8780] px-3 py-1.5">
+              {row.moveNumber}.
+            </span>
 
-              {[row.white, row.black].map((m, idx) =>
-                m ? (
-                  <button
-                    key={m.ply}
-                    ref={m.ply === currentPly ? activeRef : undefined}
-                    type="button"
-                    onClick={() => onSelectPly(m.ply)}
-                    className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                      m.ply === currentPly
-                        ? 'bg-[#81b64c]/25 text-white font-bold'
-                        : 'hover:bg-white/5 text-[#dedbd4]'
-                    }`}
-                  >
-                    <span className="font-mono">{m.san}</span>
-                    <ClassificationBadge classification={m.classification} size="xs" />
-                  </button>
-                ) : (
-                  <span key={`empty-${row.moveNumber}-${idx}`} className="px-2.5 py-1.5" />
-                )
-              )}
-            </div>
-          ))}
-        </div>
+            {[row.white, row.black].map((m, idx) =>
+              m ? (
+                <button
+                  key={m.ply}
+                  ref={m.ply === currentPly ? activeRef : undefined}
+                  type="button"
+                  onClick={() => onSelectPly(m.ply)}
+                  className={`flex items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors cursor-pointer ${
+                    m.ply === currentPly
+                      ? 'bg-[#81b64c]/25 text-[#ffffff] font-semibold'
+                      : 'hover:bg-[#2f2d29] text-[#dcd9d2]'
+                  }`}
+                >
+                  <span className="font-mono tabular-nums">{m.san}</span>
+                  <ClassificationBadge classification={m.classification} size="xs" />
+                </button>
+              ) : (
+                <span key={`empty-${row.moveNumber}-${idx}`} className="px-3 py-1.5" />
+              )
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -11,7 +11,7 @@ interface EvalGraphProps {
 }
 
 const CHART_W = 560;
-const CHART_H = 116;
+const CHART_H = 92;
 
 export const EvalGraph: React.FC<EvalGraphProps> = ({
   positions,
@@ -26,7 +26,6 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
   const points = useMemo(() => {
     return positions.map((pos, idx) => {
       const x = (idx / totalPlies) * CHART_W;
-      // Map winPctWhite [0, 100] -> y [CHART_H, 0]
       const y = CHART_H - (pos.winPctWhite / 100) * CHART_H;
       return { x, y, pos, ply: idx };
     });
@@ -45,14 +44,12 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
       .join(' ');
   }, [points]);
 
-  // Phase boundaries
   const phaseBoundaries = useMemo(() => {
     const firstMid = moves.find((m) => m.phase === 'middlegame')?.ply ?? null;
     const firstEnd = moves.find((m) => m.phase === 'endgame')?.ply ?? null;
     return { firstMid, firstEnd };
   }, [moves]);
 
-  // Critical moments to mark with dots
   const markers = useMemo(() => {
     return moves
       .filter(
@@ -93,40 +90,8 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
   const inspectPos = positions[inspectPly];
 
   return (
-    <div className="bg-[#1e1d1a] border border-white/10 rounded-xl p-3">
-      <div className="flex items-center justify-between text-[11px] text-[#a5a095] mb-2 px-0.5">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-[#e6e4de] tracking-tight">Evaluation</span>
-          {inspectMove ? (
-            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/5 text-[#d4d0c8]">
-              {inspectMove.moveNumber}
-              {inspectMove.color === 'w' ? '.' : '...'} {inspectMove.san}
-            </span>
-          ) : (
-            <span className="font-mono text-[11px] text-[#8d887e]">Start</span>
-          )}
-        </div>
-        {inspectPos && (
-          <div className="flex items-center gap-2">
-            {inspectMove && (
-              <span
-                className="text-[10px] font-semibold px-1.5 py-0.5 rounded"
-                style={{
-                  color: CLASSIFICATION_META[inspectMove.classification].textColor,
-                  backgroundColor: CLASSIFICATION_META[inspectMove.classification].bgTint,
-                }}
-              >
-                {CLASSIFICATION_META[inspectMove.classification].shortLabel}
-              </span>
-            )}
-            <span className="font-mono font-semibold text-[#e6e4de]">
-              {formatEvalShort(inspectPos.evalWhiteCp, inspectPos.mateWhite)}
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div className="relative w-full h-[100px] sm:h-[110px] rounded-lg overflow-hidden bg-[#2b2926] border border-white/5">
+    <div className="bg-[#211f1c] border-b border-[#383531]">
+      <div className="relative w-full h-[88px] overflow-hidden">
         <svg
           viewBox={`0 0 ${CHART_W} ${CHART_H}`}
           preserveAspectRatio="none"
@@ -135,32 +100,28 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
           onMouseMove={(e) => handlePointer(e, false)}
           onMouseLeave={() => setHoverPly(null)}
         >
-          {/* Equal 50% baseline */}
           <line
             x1={0}
             y1={CHART_H / 2}
             x2={CHART_W}
             y2={CHART_H / 2}
-            stroke="rgba(255,255,255,0.18)"
+            stroke="rgba(255,255,255,0.16)"
             strokeWidth={1}
           />
 
-          {/* White advantage area fill */}
-          {areaPath && <path d={areaPath} fill="#e8e6e0" fillOpacity={0.92} />}
+          {areaPath && <path d={areaPath} fill="#f1f1ef" fillOpacity={0.94} />}
 
-          {/* Subtle top outline */}
           {strokePath && (
-            <path d={strokePath} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1.5} />
+            <path d={strokePath} fill="none" stroke="rgba(255,255,255,0.4)" strokeWidth={1.2} />
           )}
 
-          {/* Phase dividers */}
           {phaseBoundaries.firstMid && (
             <line
               x1={(phaseBoundaries.firstMid / totalPlies) * CHART_W}
               y1={0}
               x2={(phaseBoundaries.firstMid / totalPlies) * CHART_W}
               y2={CHART_H}
-              stroke="rgba(255,255,255,0.22)"
+              stroke="rgba(180,176,168,0.28)"
               strokeDasharray="3 3"
               strokeWidth={1}
             />
@@ -171,38 +132,35 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
               y1={0}
               x2={(phaseBoundaries.firstEnd / totalPlies) * CHART_W}
               y2={CHART_H}
-              stroke="rgba(255,255,255,0.22)"
+              stroke="rgba(180,176,168,0.28)"
               strokeDasharray="3 3"
               strokeWidth={1}
             />
           )}
 
-          {/* Critical move dots */}
           {markers.map((m) => (
             <circle
               key={m.ply}
               cx={m.x}
               cy={m.y}
-              r={3.4}
+              r={3.2}
               fill={m.color}
-              stroke="#161512"
-              strokeWidth={1.2}
+              stroke="#211f1c"
+              strokeWidth={1.1}
             />
           ))}
 
-          {/* Hover cursor */}
           {hoverPly !== null && points[hoverPly] && (
             <line
               x1={points[hoverPly].x}
               y1={0}
               x2={points[hoverPly].x}
               y2={CHART_H}
-              stroke="rgba(255,255,255,0.3)"
+              stroke="rgba(255,255,255,0.35)"
               strokeWidth={1.5}
             />
           )}
 
-          {/* Active ply indicator */}
           {activePt && (
             <>
               <line
@@ -216,21 +174,29 @@ export const EvalGraph: React.FC<EvalGraphProps> = ({
               <circle
                 cx={activePt.x}
                 cy={activePt.y}
-                r={4.2}
+                r={3.8}
                 fill="#81b64c"
-                stroke="#161512"
+                stroke="#211f1c"
                 strokeWidth={1.5}
               />
             </>
           )}
         </svg>
 
-        {/* Phase Labels Overlay */}
-        <div className="pointer-events-none absolute top-1 left-1.5 right-1.5 flex justify-between text-[9px] uppercase tracking-wider font-semibold text-[#9a9488] mix-blend-difference">
-          <span>Opening</span>
-          {phaseBoundaries.firstMid && <span>Middlegame</span>}
-          {phaseBoundaries.firstEnd && <span>Endgame</span>}
-        </div>
+        {/* Quiet inline move/eval badge at top-right */}
+        {inspectPos && (
+          <div className="pointer-events-none absolute top-1.5 right-2 flex items-center gap-1.5 bg-[#211f1c]/85 px-1.5 py-0.5 rounded-[3px] text-[11px] font-mono tabular-nums text-[#f1f1ef]">
+            {inspectMove && (
+              <span className="text-[#b8b4ad]">
+                {inspectMove.moveNumber}
+                {inspectMove.color === 'w' ? '.' : '...'} {inspectMove.san}
+              </span>
+            )}
+            <span className="font-bold">
+              {formatEvalShort(inspectPos.evalWhiteCp, inspectPos.mateWhite)}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

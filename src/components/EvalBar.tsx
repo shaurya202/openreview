@@ -18,7 +18,6 @@ export const EvalBar: React.FC<EvalBarProps> = ({
   isCheckmate = false,
   turn,
 }) => {
-  // Smooth percentage of White height [4, 96] unless terminal mate
   let whitePct = cpToWinPct(evalWhiteCp);
   if (isCheckmate) {
     whitePct = turn === 'w' ? 0 : 100;
@@ -35,36 +34,31 @@ export const EvalBar: React.FC<EvalBarProps> = ({
       ? mateWhite > 0
       : evalWhiteCp >= 0;
 
-  // When orientation is 'white', White is at the bottom.
-  // When orientation is 'black', White is at the top.
   const whiteAtBottom = orientation === 'white';
 
   return (
     <div
-      className="relative w-7 sm:w-8 h-full rounded-md overflow-hidden bg-[#2b2926] border border-white/10 select-none flex flex-col justify-between shrink-0"
+      className="relative w-7 h-full rounded-[3px] overflow-hidden bg-[#403d39] select-none flex flex-col justify-between shrink-0"
       aria-label={`Evaluation ${label}`}
     >
-      {/* White bar anchored to bottom (if whiteAtBottom) or top */}
       <div
-        className={`absolute left-0 right-0 bg-[#edece8] transition-all duration-300 ease-out ${
+        className={`absolute left-0 right-0 bg-[#ffffff] transition-all duration-300 ease-out ${
           whiteAtBottom ? 'bottom-0' : 'top-0'
         }`}
         style={{ height: `${whitePct}%` }}
       />
 
-      {/* Midpoint tick */}
-      <div className="absolute left-0 right-0 top-1/2 h-[1px] bg-white/15 z-10 pointer-events-none" />
+      <div className="absolute left-0 right-0 top-1/2 h-[1px] bg-[#262421]/30 z-10 pointer-events-none" />
 
-      {/* Score label positioned on the winning side's end */}
       <span
-        className={`relative z-20 w-full text-center font-mono text-[10px] font-bold leading-none px-0.5 py-1.5 ${
+        className={`relative z-20 w-full text-center font-mono tabular-nums text-[10px] font-bold leading-none px-0.5 py-1.5 ${
           whiteWinning
             ? whiteAtBottom
-              ? 'mt-auto text-[#1c1b18]'
-              : 'mb-auto text-[#1c1b18]'
+              ? 'mt-auto text-[#262421]'
+              : 'mb-auto text-[#262421]'
             : whiteAtBottom
-              ? 'mb-auto text-[#edece8]'
-              : 'mt-auto text-[#edece8]'
+              ? 'mb-auto text-[#f1f1ef]'
+              : 'mt-auto text-[#f1f1ef]'
         }`}
       >
         {label}

@@ -5,16 +5,34 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+:root {
+  --bg-canvas: #302e2b;
+  --bg-panel: #262421;
+  --bg-recessed: #211f1c;
+  --bg-hover: #2f2d29;
+  --border-hairline: #383531;
+  --text-primary: #f1f1ef;
+  --text-secondary: #b8b4ad;
+  --text-muted: #8b8780;
+  --accent-green: #81b64c;
+  --accent-green-hover: #95c95e;
+  --accent-green-bevel: #5c8933;
+}
+
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #161512;
-    color: #eae8e4;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
   }
 }
 
-/* Custom subtle scrollbars for move list and game browser */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle scrollbars matching Chess.com dark panel */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -25,10 +43,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3a3732;
-  border-radius: 9999px;
+  background: #45423d;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #524e47;
+  background: #5c5851;
 }

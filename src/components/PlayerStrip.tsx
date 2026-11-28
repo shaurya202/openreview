@@ -88,13 +88,13 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
   const initial = (player.username || '?')[0].toUpperCase();
 
   return (
-    <div className="flex items-center justify-between gap-3 px-2 py-1.5 rounded-lg bg-[#1e1d1a]/80 border border-white/5">
+    <div className="flex items-center justify-between gap-3 py-1">
       <div className="flex items-center gap-2.5 min-w-0">
         <div
-          className={`relative w-8 h-8 rounded-md overflow-hidden shrink-0 flex items-center justify-center font-bold text-xs border ${
+          className={`w-9 h-9 rounded-[4px] overflow-hidden shrink-0 flex items-center justify-center font-semibold text-sm ${
             color === 'w'
-              ? 'bg-[#e8e5dc] text-[#1f1e1b] border-white/30'
-              : 'bg-[#2c2a26] text-[#e8e5dc] border-white/15'
+              ? 'bg-[#e6e4de] text-[#262421]'
+              : 'bg-[#211f1c] text-[#f1f1ef] border border-[#383531]'
           }`}
         >
           {player.avatar && !imgError ? (
@@ -108,43 +108,44 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
           ) : (
             <span>{initial}</span>
           )}
-          {isActiveTurn && (
-            <span className="absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full bg-[#81b64c] ring-1 ring-[#161512]" />
-          )}
         </div>
 
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             {player.title && (
-              <span className="text-[10px] font-extrabold px-1 py-0.2 rounded bg-[#8b2c2a] text-white leading-tight">
+              <span className="text-[10px] font-bold px-1 py-0.5 rounded-[2px] bg-[#9b2c2c] text-white leading-none">
                 {player.title}
               </span>
             )}
-            <span className="font-semibold text-sm text-[#f2f0ec] truncate">
+            <span
+              className={`text-sm font-semibold truncate ${
+                isActiveTurn ? 'text-[#ffffff]' : 'text-[#dcd9d2]'
+              }`}
+            >
               {player.username}
             </span>
             {player.rating && (
-              <span className="text-xs font-mono text-[#9c968b] shrink-0">
+              <span className="text-[13px] tabular-nums text-[#b8b4ad] shrink-0">
                 ({player.rating})
               </span>
             )}
             {isWinner && (
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#81b64c]/20 text-[#a6d156] border border-[#81b64c]/30">
-                WIN
+              <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-[#81b64c]/20 text-[#98cc64]">
+                Won
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 min-h-[16px] text-xs text-[#9c968b]">
+          <div className="flex items-center gap-1.5 min-h-[16px] text-xs text-[#b8b4ad]">
             {captured.length > 0 && (
-              <span className="tracking-tighter leading-none text-[#b5b0a6]">
+              <span className="tracking-tight leading-none text-[#b8b4ad]">
                 {captured.map((t, i) => (
                   <span key={`${t}-${i}`}>{PIECE_GLYPHS[t]}</span>
                 ))}
               </span>
             )}
             {advantage > 0 && (
-              <span className="font-mono text-[11px] font-semibold text-[#c9c4ba]">
+              <span className="font-mono tabular-nums text-[11px] font-medium text-[#b8b4ad]">
                 +{advantage}
               </span>
             )}
@@ -154,10 +155,10 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
 
       {accuracy !== undefined && (
         <div
-          className={`px-2.5 py-1 rounded-md font-mono text-xs font-bold border shrink-0 ${
+          className={`px-2.5 py-1 rounded-[4px] font-mono tabular-nums text-xs font-bold shrink-0 ${
             color === 'w'
-              ? 'bg-[#edece8] text-[#1b1a17] border-white/40'
-              : 'bg-[#2b2926] text-[#f0eee9] border-white/15'
+              ? 'bg-[#f1f1ef] text-[#262421]'
+              : 'bg-[#211f1c] text-[#f1f1ef] border border-[#383531]'
           }`}
           title="Game Accuracy"
         >

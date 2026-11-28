@@ -21,111 +21,102 @@ export const ReportPanel: React.FC<ReportPanelProps> = ({
   ] as const;
 
   return (
-    <div className="space-y-3.5 text-sm">
-      {/* Accuracy & Game Rating Comparison */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 bg-[#1a1916] border border-white/8 rounded-xl p-3">
-        <div className="text-center">
-          <div className="text-[11px] text-[#9c968b] truncate mb-1">{game.white.username}</div>
-          <div className="inline-flex items-center justify-center px-3 py-1 rounded-lg bg-[#edece8] text-[#171614] font-mono text-lg font-extrabold">
-            {white.accuracy.toFixed(1)}%
+    <div className="text-[13px]">
+      {/* Players + Chess.com-style Accuracy Tiles */}
+      <div className="px-4 py-2.5 border-b border-[#383531]">
+        <div className="grid grid-cols-[1fr_72px_72px] items-center gap-2">
+          <div className="text-[12px] font-medium text-[#b8b4ad]">Players</div>
+          <div className="text-center text-[12px] font-medium text-[#f1f1ef] truncate">
+            {game.white.username}
           </div>
-          <div className="mt-1.5 text-[11px] text-[#a5a095]">
-            Game Rating{' '}
-            <span className="font-mono font-bold text-[#f2f0ec]">{white.estimatedElo}</span>
+          <div className="text-center text-[12px] font-medium text-[#f1f1ef] truncate">
+            {game.black.username}
           </div>
         </div>
 
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#7c776d] px-1">
-          VS
-        </div>
-
-        <div className="text-center">
-          <div className="text-[11px] text-[#9c968b] truncate mb-1">{game.black.username}</div>
-          <div className="inline-flex items-center justify-center px-3 py-1 rounded-lg bg-[#2b2926] text-[#f2f0ec] border border-white/15 font-mono text-lg font-extrabold">
-            {black.accuracy.toFixed(1)}%
+        <div className="grid grid-cols-[1fr_72px_72px] items-center gap-2 mt-1.5">
+          <div className="text-[13px] font-semibold text-[#f1f1ef]">Accuracy</div>
+          <div className="py-1 rounded-[4px] bg-[#f1f1ef] text-[#262421] text-center font-mono tabular-nums text-[15px] font-bold">
+            {white.accuracy.toFixed(1)}
           </div>
-          <div className="mt-1.5 text-[11px] text-[#a5a095]">
-            Game Rating{' '}
-            <span className="font-mono font-bold text-[#f2f0ec]">{black.estimatedElo}</span>
+          <div className="py-1 rounded-[4px] bg-[#383531] text-[#f1f1ef] text-center font-mono tabular-nums text-[15px] font-bold">
+            {black.accuracy.toFixed(1)}
           </div>
         </div>
       </div>
 
-      {/* Phase Accuracy Breakdown */}
-      <div className="bg-[#1a1916] border border-white/8 rounded-xl p-3">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#9c968b] mb-2">
-          Phase Breakdown
-        </div>
-        <div className="space-y-2">
-          {phases.map(({ key, label }) => {
-            const wVal = white.phaseAccuracy[key];
-            const bVal = black.phaseAccuracy[key];
-            return (
-              <div key={key} className="grid grid-cols-[56px_1fr_56px] items-center gap-2 text-xs">
-                <span className="font-mono font-semibold text-left text-[#e6e4de]">
-                  {wVal !== null ? `${wVal.toFixed(0)}%` : '—'}
-                </span>
-                <div className="text-center">
-                  <div className="text-[11px] text-[#a5a095] mb-1">{label}</div>
-                  <div className="h-1.5 w-full rounded-full bg-[#2c2a26] overflow-hidden flex">
-                    <div
-                      className="h-full bg-[#e8e6e0] transition-all"
-                      style={{ width: `${wVal !== null ? wVal / 2 : 0}%` }}
-                    />
-                    <div
-                      className="h-full bg-[#81b64c] ml-auto transition-all"
-                      style={{ width: `${bVal !== null ? bVal / 2 : 0}%` }}
-                    />
-                  </div>
-                </div>
-                <span className="font-mono font-semibold text-right text-[#e6e4de]">
-                  {bVal !== null ? `${bVal.toFixed(0)}%` : '—'}
+      {/* Move Classifications Table (flat rows directly on panel surface) */}
+      <div className="px-4 py-1.5 border-b border-[#383531]">
+        {CLASSIFICATION_ORDER.map((cls) => {
+          const meta = CLASSIFICATION_META[cls];
+          const wCount = white.counts[cls];
+          const bCount = black.counts[cls];
+          return (
+            <div
+              key={cls}
+              className="grid grid-cols-[1fr_72px_72px] items-center gap-2 py-1 rounded-[3px] hover:bg-[#2f2d29] transition-colors"
+            >
+              <div className="flex items-center gap-2 pl-1">
+                <ClassificationBadge classification={cls} size="xs" />
+                <span className="text-[13px] font-medium text-[#dcd9d2]">
+                  {meta.shortLabel}
                 </span>
               </div>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Move Classifications Table */}
-      <div className="bg-[#1a1916] border border-white/8 rounded-xl p-3">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-[#9c968b] mb-2">
-          Move Classifications
-        </div>
-        <div className="divide-y divide-white/5">
-          {CLASSIFICATION_ORDER.map((cls) => {
-            const meta = CLASSIFICATION_META[cls];
-            const wCount = white.counts[cls];
-            const bCount = black.counts[cls];
-            return (
-              <div
-                key={cls}
-                className="grid grid-cols-[44px_1fr_44px] items-center py-1.5 text-xs"
+              <button
+                type="button"
+                disabled={wCount === 0}
+                onClick={() => onJumpToClassification('w', cls)}
+                style={wCount > 0 ? { color: meta.textColor } : undefined}
+                className="font-mono tabular-nums font-bold text-center py-0.5 rounded-[3px] hover:bg-[#383531] disabled:opacity-35 disabled:text-[#8b8780] cursor-pointer disabled:cursor-default"
               >
-                <button
-                  type="button"
-                  disabled={wCount === 0}
-                  onClick={() => onJumpToClassification('w', cls)}
-                  className="font-mono font-bold text-left px-1.5 py-0.5 rounded hover:bg-white/8 disabled:opacity-35 text-[#f0eee9] cursor-pointer disabled:cursor-default"
-                >
-                  {wCount}
-                </button>
-                <div className="flex items-center justify-center gap-2">
-                  <ClassificationBadge classification={cls} size="sm" />
-                  <span className="font-medium text-[#d8d4cc]">{meta.shortLabel}</span>
-                </div>
-                <button
-                  type="button"
-                  disabled={bCount === 0}
-                  onClick={() => onJumpToClassification('b', cls)}
-                  className="font-mono font-bold text-right px-1.5 py-0.5 rounded hover:bg-white/8 disabled:opacity-35 text-[#f0eee9] cursor-pointer disabled:cursor-default"
-                >
-                  {bCount}
-                </button>
-              </div>
-            );
-          })}
+                {wCount}
+              </button>
+
+              <button
+                type="button"
+                disabled={bCount === 0}
+                onClick={() => onJumpToClassification('b', cls)}
+                style={bCount > 0 ? { color: meta.textColor } : undefined}
+                className="font-mono tabular-nums font-bold text-center py-0.5 rounded-[3px] hover:bg-[#383531] disabled:opacity-35 disabled:text-[#8b8780] cursor-pointer disabled:cursor-default"
+              >
+                {bCount}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Game Rating */}
+      <div className="px-4 py-2.5 border-b border-[#383531]">
+        <div className="grid grid-cols-[1fr_72px_72px] items-center gap-2">
+          <div className="text-[13px] font-semibold text-[#f1f1ef]">Game Rating</div>
+          <div className="py-1 rounded-[4px] bg-[#f1f1ef] text-[#262421] text-center font-mono tabular-nums text-[14px] font-bold">
+            {white.estimatedElo}
+          </div>
+          <div className="py-1 rounded-[4px] bg-[#383531] text-[#f1f1ef] text-center font-mono tabular-nums text-[14px] font-bold">
+            {black.estimatedElo}
+          </div>
         </div>
+      </div>
+
+      {/* Phase Breakdown */}
+      <div className="px-4 py-2.5 space-y-1.5">
+        {phases.map(({ key, label }) => {
+          const wVal = white.phaseAccuracy[key];
+          const bVal = black.phaseAccuracy[key];
+          return (
+            <div key={key} className="grid grid-cols-[1fr_72px_72px] items-center gap-2 text-[12px]">
+              <span className="text-[#b8b4ad]">{label}</span>
+              <span className="font-mono tabular-nums font-semibold text-center text-[#f1f1ef]">
+                {wVal !== null ? `${wVal.toFixed(0)}%` : '—'}
+              </span>
+              <span className="font-mono tabular-nums font-semibold text-center text-[#f1f1ef]">
+                {bVal !== null ? `${bVal.toFixed(0)}%` : '—'}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

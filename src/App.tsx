@@ -9,12 +9,10 @@ import {
   FlipVertical2,
   Pause,
   Play,
-  PlusCircle,
+  Plus,
   SkipForward,
   Volume2,
   VolumeX,
-  Cpu,
-  Zap,
   X,
 } from 'lucide-react';
 import type {
@@ -26,7 +24,7 @@ import type {
   MoveClassification,
   PositionEval,
 } from './types/chess';
-import { StockfishAnalyzer, detectEngineCapabilities } from './lib/stockfishEngine';
+import { StockfishAnalyzer } from './lib/stockfishEngine';
 import { buildGameReview } from './lib/analysis';
 import { getCachedReview, saveCachedReview } from './lib/cache';
 import { formatPvWithNumbers, uciToMoveObj } from './lib/coach';
@@ -67,6 +65,8 @@ const BOARD_THEMES: Record<
   },
 };
 
+const START_FEN = new Chess().fen();
+
 export function App() {
   const [selectedDepth, setSelectedDepth] = useState<AnalysisDepth>(16);
   const [boardTheme, setBoardTheme] = useState<BoardThemeKey>('green');
@@ -93,7 +93,6 @@ export function App() {
 
   const analyzerRef = useRef<StockfishAnalyzer | null>(null);
   const reviewRunIdRef = useRef(0);
-  const capabilities = useMemo(() => detectEngineCapabilities(), []);
 
   useEffect(() => {
     soundEngine.setMuted(muted);
@@ -108,7 +107,7 @@ export function App() {
   const gameFens = useMemo(() => {
     if (!activeGame) {
       return {
-        initialFen: new Chess().fen(),
+        initialFen: START_FEN,
         fens: [] as string[],
         movesVerbose: [] as Move[],
       };
@@ -300,7 +299,6 @@ export function App() {
     [review, currentPly, jumpToPly]
   );
 
-  // Auto-play timer
   useEffect(() => {
     if (!autoPlay || currentPly >= totalPlies) return;
     const id = setTimeout(() => {
@@ -309,7 +307,6 @@ export function App() {
     return () => clearTimeout(id);
   }, [autoPlay, currentPly, totalPlies, jumpToPly]);
 
-  // Variation helpers
   const activeMove: AnalyzedMove | null =
     review && currentPly > 0 ? review.moves[currentPly - 1] ?? null : null;
 
@@ -325,7 +322,7 @@ export function App() {
     const fmt = formatPvWithNumbers(baseFen, pv, 4);
     setVariation({
       active: true,
-      label: 'Why It Fails · Opponent Refutation',
+      label: 'Opponent Refutation',
       baseFen,
       pvUci: pv,
       stepIndex: 1,
@@ -355,21 +352,17 @@ export function App() {
     soundEngine.play('move');
   }, [activeMove]);
 
-  const handleStepVariation = useCallback(
-    (delta: number) => {
-      setVariation((prev) => {
-        if (!prev) return prev;
-        const nextIdx = Math.max(0, Math.min(prev.pvUci.length, prev.stepIndex + delta));
-        if (nextIdx !== prev.stepIndex) {
-          soundEngine.play('move');
-        }
-        return { ...prev, stepIndex: nextIdx };
-      });
-    },
-    []
-  );
+  const handleStepVariation = useCallback((delta: number) => {
+    setVariation((prev) => {
+      if (!prev) return prev;
+      const nextIdx = Math.max(0, Math.min(prev.pvUci.length, prev.stepIndex + delta));
+      if (nextIdx !== prev.stepIndex) {
+        soundEngine.play('move');
+      }
+      return { ...prev, stepIndex: nextIdx };
+    });
+  }, []);
 
-  // Retry Mistake helpers
   const handleStartRetry = useCallback(() => {
     if (!activeMove) return;
     setAutoPlay(false);
@@ -379,7 +372,7 @@ export function App() {
       active: true,
       targetPly: activeMove.ply,
       status: 'prompt',
-      feedback: `What should ${activeMove.color === 'w' ? 'White' : 'Black'} play here instead of ${activeMove.san}? Drag or click a piece to move.`,
+      feedback: `What should ${activeMove.color === 'w' ? 'White' : 'Black'} play here instead of ${activeMove.san}?`,
       attempts: 0,
     });
   }, [activeMove]);
@@ -394,7 +387,6 @@ export function App() {
       const acceptedMoves = new Set<string>();
       if (activeMove.bestMoveUci) acceptedMoves.add(activeMove.bestMoveUci);
 
-      // Also accept MultiPV 2 if practically equivalent (within 1.5% win probability)
       if (evalBefore && evalBefore.lines.length >= 2) {
         const l1 = evalBefore.lines[0];
         const l2 = evalBefore.lines[1];
@@ -448,7 +440,6 @@ export function App() {
     [retry, activeMove, review]
   );
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -514,9 +505,18 @@ export function App() {
     handleJumpToNextMistake,
   ]);
 
-  // Compute displayed FEN, last-move squares, arrows, and destination badge
   const boardDisplay = useMemo(() => {
-    // 1. Variation playback board state
+    if (!activeGame) {
+      return {
+        fen: START_FEN,
+        lastFrom: null as string | null,
+        lastTo: null as string | null,
+        arrows: [] as Arrow[],
+        badgeSquare: null as string | null,
+        badgeClassification: null as MoveClassification | null,
+      };
+    }
+
     if (variation?.active) {
       const c = new Chess(variation.baseFen);
       let lastFrom: string | null = null;
@@ -552,7 +552,6 @@ export function App() {
       };
     }
 
-    // 2. Retry Mistake board state
     if (retry?.active && activeMove) {
       let fen = activeMove.fenBefore;
       const arrows: Arrow[] = [];
@@ -587,7 +586,6 @@ export function App() {
       };
     }
 
-    // 3. Normal game review state
     const fen = gameFens.fens[currentPly] ?? gameFens.initialFen;
     const moveObj = currentPly > 0 ? gameFens.movesVerbose[currentPly - 1] : null;
     const lastFrom = moveObj ? moveObj.from : null;
@@ -629,7 +627,7 @@ export function App() {
       badgeSquare: activeMove ? activeMove.to : null,
       badgeClassification: activeMove ? activeMove.classification : null,
     };
-  }, [variation, retry, activeMove, gameFens, currentPly]);
+  }, [activeGame, variation, retry, activeMove, gameFens, currentPly]);
 
   const currentEval: PositionEval | null =
     review?.positions[currentPly] ?? livePositions[currentPly] ?? null;
@@ -652,7 +650,7 @@ export function App() {
 
   const chessboardOptions: ChessboardOptions = useMemo(() => {
     const canInteract = Boolean(
-      retry?.active && retry.status !== 'solved' && retry.status !== 'revealed'
+      activeGame && retry?.active && retry.status !== 'solved' && retry.status !== 'revealed'
     );
 
     return {
@@ -666,8 +664,7 @@ export function App() {
       lightSquareStyle: { backgroundColor: theme.light },
       darkSquareStyle: { backgroundColor: theme.dark },
       boardStyle: {
-        borderRadius: '6px',
-        boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+        borderRadius: '3px',
       },
       onPieceDrop: ({ sourceSquare, targetSquare }) => {
         if (!targetSquare) return false;
@@ -741,6 +738,7 @@ export function App() {
       },
     };
   }, [
+    activeGame,
     boardDisplay,
     orientation,
     theme,
@@ -763,58 +761,47 @@ export function App() {
   const activeDepth = isAnalyzing ? selectedDepth : review?.depth;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#161512] text-[#eae8e4]">
-      {/* Top Studio Navbar */}
-      <header className="border-b border-white/8 bg-[#1b1a17]/95 backdrop-blur sticky top-0 z-40">
-        <div className="max-w-[1360px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen flex flex-col bg-[#302e2b] text-[#f1f1ef]">
+      {/* Slim Chess.com-style Top Navigation Bar */}
+      <header className="h-12 border-b border-[#383531] bg-[#211f1c] shrink-0">
+        <div className="max-w-[1320px] h-full mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleReturnHome}
               title="Return to OpenReview Home"
-              className="flex items-center gap-2.5 text-left cursor-pointer"
+              className="flex items-center gap-2 text-left cursor-pointer shrink-0"
             >
-              <span className="w-8 h-8 rounded-lg bg-[#81b64c] text-[#141411] flex items-center justify-center shadow-sm">
-                <svg viewBox="0 0 24 24" className="w-5 h-5 fill-current">
+              <span className="w-7 h-7 rounded-[4px] bg-[#81b64c] text-[#1b1a17] flex items-center justify-center">
+                <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current">
                   <path d="M19 22H5v-2h14v2M17.16 8.26A4.96 4.96 0 0 0 13 6V4h2V2H9v2h2v2a4.96 4.96 0 0 0-4.16 2.26L4.5 11.77l2.58 1.54L8.5 11h7l1.42 2.31 2.58-1.54-2.34-3.51M8 13l-1.5 5h11L16 13H8z" />
                 </svg>
               </span>
-              <div>
-                <span className="font-extrabold text-base tracking-tight text-white">
-                  OpenReview
-                </span>
-                <span className="hidden sm:inline-block ml-2 text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/6 text-[#a5a095]">
-                  $0 · Client-Side
-                </span>
-              </div>
+              <span className="font-semibold text-[15px] tracking-tight text-[#f1f1ef]">
+                OpenReview
+              </span>
             </button>
+
+            {activeGame && (
+              <div className="hidden md:flex items-center gap-2 text-[12px] text-[#8b8780] truncate pl-2 border-l border-[#383531]">
+                <span className="text-[#dcd9d2] font-medium truncate">
+                  {activeGame.white.username} vs {activeGame.black.username}
+                </span>
+                {(review?.openingName ?? activeGame.openingName) && (
+                  <span className="truncate">
+                    · {review?.openingName ?? activeGame.openingName}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Engine capability indicator */}
-            <div
-              className="hidden md:inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-white/5 border border-white/8 text-[#a5a095]"
-              title={
-                capabilities.crossOriginIsolated
-                  ? 'Cross-origin isolated: Stockfish Multi-Thread active'
-                  : 'Single-thread Lite NNUE WASM: zero COEP headers so Chess.com avatars always load'
-              }
-            >
-              <Cpu className="w-3.5 h-3.5 text-[#81b64c]" />
-              <span>
-                SF19 Lite ·{' '}
-                {capabilities.variant === 'lite-mt'
-                  ? `${capabilities.threads} Threads`
-                  : '1T Avatar-Safe'}
-              </span>
-            </div>
-
-            {/* Board Theme Selector */}
+          <div className="flex items-center gap-2 shrink-0">
             <select
               aria-label="Board theme"
               value={boardTheme}
               onChange={(e) => setBoardTheme(e.target.value as BoardThemeKey)}
-              className="text-xs px-2 py-1.5 rounded-lg bg-[#25231f] border border-white/10 text-[#dcd9d0] focus:outline-none cursor-pointer"
+              className="text-xs px-2 py-1.5 rounded-[4px] bg-[#262421] border border-[#383531] text-[#dcd9d2] focus:outline-none cursor-pointer"
             >
               {Object.entries(BOARD_THEMES).map(([k, val]) => (
                 <option key={k} value={k}>
@@ -823,12 +810,11 @@ export function App() {
               ))}
             </select>
 
-            {/* Mute Toggle */}
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
               title={muted ? 'Unmute sounds' : 'Mute sounds'}
-              className="p-2 rounded-lg bg-[#25231f] hover:bg-[#302d28] border border-white/10 text-[#dcd9d0] transition-colors cursor-pointer"
+              className="p-1.5 rounded-[4px] bg-[#262421] hover:bg-[#2f2d29] border border-[#383531] text-[#dcd9d2] cursor-pointer"
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -837,31 +823,24 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowImportModal(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg bg-[#81b64c] hover:bg-[#91c75b] text-[#141411] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-[4px] bg-[#81b64c] hover:bg-[#95c95e] border-b-2 border-[#5c8933] text-white cursor-pointer"
               >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Import Game
+                <Plus className="w-3.5 h-3.5" />
+                New Review
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* Main Body */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-3 sm:px-5 py-4 sm:py-6">
-        {!activeGame ? (
-          <ImporterPanel
-            selectedDepth={selectedDepth}
-            onSelectDepth={setSelectedDepth}
-            onSelectGame={(g) => void startReview(g, selectedDepth)}
-            onOpenCachedGame={(id) => void handleOpenCachedGame(id)}
-          />
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_430px] xl:grid-cols-[minmax(0,1fr)_470px] gap-5 items-start">
-            {/* LEFT: Players, Eval Bar, Board, Transport Controls */}
-            <div className="flex flex-col items-center w-full">
-              <div className="w-full max-w-[600px] space-y-2">
-                {topPlayer && (
+      {/* Main 2-Column Chess.com Workspace */}
+      <main className="flex-1 max-w-[1320px] w-full mx-auto px-3 sm:px-5 py-4">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px] xl:grid-cols-[minmax(0,1fr)_460px] gap-4 items-start">
+          {/* LEFT: Board Stage (Eval Bar + Players + Board) */}
+          <div className="flex flex-col items-center w-full">
+            <div className="w-full max-w-[600px] space-y-1.5">
+              <div className="pl-9">
+                {activeGame && topPlayer ? (
                   <PlayerStrip
                     player={topPlayer}
                     color={topColor}
@@ -879,25 +858,33 @@ export function App() {
                       (topColor === 'b' && activeGame.result === '0-1')
                     }
                   />
+                ) : (
+                  <div className="flex items-center gap-2.5 py-1">
+                    <div className="w-9 h-9 rounded-[4px] bg-[#211f1c] border border-[#383531] flex items-center justify-center text-xs font-semibold text-[#8b8780]">
+                      B
+                    </div>
+                    <span className="text-sm font-medium text-[#b8b4ad]">Black</span>
+                  </div>
                 )}
+              </div>
 
-                {/* Eval Bar + Chessboard */}
-                <div className="flex items-stretch gap-2.5 w-full">
-                  <div className="flex shrink-0">
-                    <EvalBar
-                      evalWhiteCp={currentEval?.evalWhiteCp ?? 0}
-                      mateWhite={currentEval?.mateWhite ?? null}
-                      orientation={orientation}
-                      isCheckmate={boardChess.isCheckmate()}
-                      turn={boardChess.turn()}
-                    />
-                  </div>
-                  <div className="flex-1 aspect-square min-w-0">
-                    <Chessboard options={chessboardOptions} />
-                  </div>
+              <div className="flex items-stretch gap-2 w-full">
+                <div className="flex shrink-0">
+                  <EvalBar
+                    evalWhiteCp={currentEval?.evalWhiteCp ?? 0}
+                    mateWhite={currentEval?.mateWhite ?? null}
+                    orientation={orientation}
+                    isCheckmate={boardChess.isCheckmate()}
+                    turn={boardChess.turn()}
+                  />
                 </div>
+                <div className="flex-1 aspect-square min-w-0">
+                  <Chessboard options={chessboardOptions} />
+                </div>
+              </div>
 
-                {bottomPlayer && (
+              <div className="pl-9">
+                {activeGame && bottomPlayer ? (
                   <PlayerStrip
                     player={bottomPlayer}
                     color={bottomColor}
@@ -915,267 +902,189 @@ export function App() {
                       (bottomColor === 'b' && activeGame.result === '0-1')
                     }
                   />
+                ) : (
+                  <div className="flex items-center gap-2.5 py-1">
+                    <div className="w-9 h-9 rounded-[4px] bg-[#e6e4de] flex items-center justify-center text-xs font-semibold text-[#262421]">
+                      W
+                    </div>
+                    <span className="text-sm font-medium text-[#b8b4ad]">White</span>
+                  </div>
                 )}
-
-                {/* Navigation Controls Bar */}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoPlay(false);
-                        jumpToPly(0, false);
-                      }}
-                      disabled={currentPly === 0 && !variation?.active && !retry?.active}
-                      title="Start (Up Arrow)"
-                      className="p-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] disabled:opacity-35 border border-white/8 text-[#e6e4de] cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <ChevronFirst className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoPlay(false);
-                        if (variation?.active) handleStepVariation(-1);
-                        else jumpToPly(currentPly - 1);
-                      }}
-                      disabled={currentPly === 0 && !variation?.active}
-                      title="Previous Move (Left Arrow)"
-                      className="px-3 py-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] disabled:opacity-35 border border-white/8 text-[#e6e4de] cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAutoPlay((p) => !p)}
-                      title="Play / Pause (Space)"
-                      className="p-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] border border-white/8 text-[#e6e4de] cursor-pointer"
-                    >
-                      {autoPlay ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoPlay(false);
-                        if (variation?.active) handleStepVariation(1);
-                        else jumpToPly(currentPly + 1);
-                      }}
-                      disabled={currentPly >= totalPlies && !variation?.active}
-                      title="Next Move (Right Arrow)"
-                      className="px-3 py-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] disabled:opacity-35 border border-white/8 text-[#e6e4de] cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoPlay(false);
-                        jumpToPly(totalPlies, false);
-                      }}
-                      disabled={currentPly === totalPlies}
-                      title="End (Down Arrow)"
-                      className="p-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] disabled:opacity-35 border border-white/8 text-[#e6e4de] cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <ChevronLast className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    {review && (
-                      <button
-                        type="button"
-                        onClick={handleJumpToNextMistake}
-                        title="Jump to next Mistake/Blunder (n)"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] border border-white/8 text-[#f5a13b] cursor-pointer"
-                      >
-                        <SkipForward className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Next Mistake</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                      title="Flip Board (f)"
-                      className="p-2 rounded-lg bg-[#22201d] hover:bg-[#2d2b27] border border-white/8 text-[#e6e4de] cursor-pointer"
-                    >
-                      <FlipVertical2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
               </div>
             </div>
+          </div>
 
-            {/* RIGHT: Progress, Coach Card, Eval Graph, Report / Moves Tabs */}
-            <div className="space-y-3">
-              {/* Analysis Depth & Cache Status Strip */}
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#1e1d1a] border border-white/10 text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  {analysisError ? (
-                    <span className="font-semibold text-[#ff8e8b]">
-                      Analysis failed
-                    </span>
-                  ) : loadedFromCache ? (
-                    <span className="inline-flex items-center gap-1 font-bold text-[#2ee5dc]">
-                      <Zap className="w-3.5 h-3.5" />
-                      Loaded from IndexedDB (0ms)
-                    </span>
-                  ) : isAnalyzing ? (
-                    <span className="font-semibold text-[#a6d156]">
-                      Analyzing · Depth {selectedDepth}
-                    </span>
-                  ) : review ? (
-                    <span className="font-semibold text-[#cfcbc2]">
-                      Reviewed · Depth {review.depth}
-                    </span>
-                  ) : (
-                    <span className="font-semibold text-[#9c968b]">
-                      Analysis stopped
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {([14, 16, 18] as AnalysisDepth[]).map((d) => (
+          {/* RIGHT: Unified Chess.com Game Review Panel (#262421) */}
+          <aside className="w-full bg-[#262421] border border-[#383531] rounded-[6px] overflow-hidden flex flex-col">
+            {!activeGame ? (
+              <ImporterPanel
+                selectedDepth={selectedDepth}
+                onSelectDepth={setSelectedDepth}
+                onSelectGame={(g) => void startReview(g, selectedDepth)}
+                onOpenCachedGame={(id) => void handleOpenCachedGame(id)}
+              />
+            ) : (
+              <>
+                {/* Panel Header: Tabs + Depth Selector */}
+                <div className="flex items-center justify-between border-b border-[#383531] bg-[#211f1c] pr-3">
+                  <div className="flex">
                     <button
-                      key={d}
                       type="button"
-                      onClick={() => {
-                        setSelectedDepth(d);
-                        if (activeGame && (review?.depth !== d || !isAnalyzing)) {
-                          void startReview(activeGame, d);
-                        }
-                      }}
-                      className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold transition-colors cursor-pointer ${
-                        activeDepth === d
-                          ? 'bg-[#81b64c] text-[#141411]'
-                          : 'bg-white/5 text-[#9c968b] hover:text-white'
+                      onClick={() => setActiveTab('report')}
+                      className={`px-4 py-2.5 text-[13px] font-semibold border-b-2 transition-colors cursor-pointer ${
+                        activeTab === 'report'
+                          ? 'border-[#81b64c] text-[#f1f1ef] bg-[#262421]'
+                          : 'border-transparent text-[#8b8780] hover:text-[#dcd9d2]'
                       }`}
                     >
-                      D{d}
+                      Report
                     </button>
-                  ))}
-                </div>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('moves')}
+                      className={`px-4 py-2.5 text-[13px] font-semibold border-b-2 transition-colors cursor-pointer ${
+                        activeTab === 'moves'
+                          ? 'border-[#81b64c] text-[#f1f1ef] bg-[#262421]'
+                          : 'border-transparent text-[#8b8780] hover:text-[#dcd9d2]'
+                      }`}
+                    >
+                      Move List ({Math.ceil(totalPlies)})
+                    </button>
+                  </div>
 
-              {/* Real-Time Stockfish Progress Bar */}
-              {isAnalyzing && (
-                <div className="rounded-xl bg-[#1e1d1a] border border-[#81b64c]/30 p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#e6e4de]">
-                      Evaluating position {progress.done} / {progress.total}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-[#8b8780]">
+                      {analysisError ? (
+                        <span className="text-[#f27c79]">Analysis failed</span>
+                      ) : loadedFromCache ? (
+                        'Loaded from IndexedDB (0ms)'
+                      ) : isAnalyzing ? (
+                        `Analyzing · D${selectedDepth}`
+                      ) : review ? (
+                        `Depth ${review.depth}`
+                      ) : (
+                        'Stopped'
+                      )}
                     </span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[#a6d156]">{progressPct}%</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          reviewRunIdRef.current++;
-                          analyzerRef.current?.abort();
-                          setIsAnalyzing(false);
-                        }}
-                        className="text-[11px] px-2 py-0.5 rounded bg-white/8 hover:bg-white/15 text-[#d4d0c8] cursor-pointer"
-                      >
-                        Stop
-                      </button>
+                    <div className="inline-flex rounded-[3px] bg-[#302e2b] p-0.5">
+                      {([14, 16, 18] as AnalysisDepth[]).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDepth(d);
+                            if (activeGame && (review?.depth !== d || !isAnalyzing)) {
+                              void startReview(activeGame, d);
+                            }
+                          }}
+                          className={`px-1.5 py-0.5 rounded-[2px] font-mono text-[11px] font-semibold cursor-pointer ${
+                            activeDepth === d
+                              ? 'bg-[#81b64c] text-white'
+                              : 'text-[#8b8780] hover:text-[#f1f1ef]'
+                          }`}
+                        >
+                          D{d}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-[#141311] overflow-hidden">
-                    <div
-                      className="h-full bg-[#81b64c] transition-all duration-150"
-                      style={{ width: `${progressPct}%` }}
-                    />
+                </div>
+
+                {/* Progress Bar (flat inline band during Stockfish analysis) */}
+                {isAnalyzing && (
+                  <div className="px-4 py-2.5 bg-[#211f1c] border-b border-[#383531] space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[#dcd9d2]">
+                        Analyzing position {progress.done} of {progress.total}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono tabular-nums font-semibold text-[#81b64c]">
+                          {progressPct}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            reviewRunIdRef.current++;
+                            analyzerRef.current?.abort();
+                            setIsAnalyzing(false);
+                          }}
+                          className="text-[11px] px-2 py-0.5 rounded-[3px] bg-[#302e2b] hover:bg-[#3a3733] text-[#dcd9d2] cursor-pointer"
+                        >
+                          Stop
+                        </button>
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full rounded-[2px] bg-[#302e2b] overflow-hidden">
+                      <div
+                        className="h-full bg-[#81b64c] transition-all duration-150"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {analysisError && (
-                <div className="rounded-xl bg-[#ca3431]/15 border border-[#ca3431]/40 p-3 text-xs text-[#ffb0ae]">
-                  {analysisError}
-                </div>
-              )}
+                {analysisError && (
+                  <div className="px-4 py-2.5 bg-[#ca3431]/15 border-b border-[#ca3431]/35 text-xs text-[#ffb0ae]">
+                    {analysisError}
+                  </div>
+                )}
 
-              {/* Coach Explanation Card */}
-              <CoachCard
-                move={activeMove}
-                positionEval={currentEval}
-                openingName={review?.openingName ?? activeGame.openingName}
-                openingEco={review?.openingEco ?? activeGame.eco}
-                variation={variation}
-                retry={retry}
-                isAnalyzing={isAnalyzing}
-                onShowRefutation={handleShowRefutation}
-                onPlayBestLine={handlePlayBestLine}
-                onExitVariation={() => setVariation(null)}
-                onStepVariation={handleStepVariation}
-                onStartRetry={handleStartRetry}
-                onCancelRetry={() => {
-                  setRetry(null);
-                  setSelectedRetrySquare(null);
-                }}
-                onRevealRetry={() => {
-                  if (!retry || !activeMove) return;
-                  setRetry({
-                    ...retry,
-                    status: 'revealed',
-                    feedback: `Best move was ${activeMove.bestMoveSan ?? activeMove.bestMoveUci}. ${activeMove.coach.summary}`,
-                  });
-                }}
-                onNextMistake={handleJumpToNextMistake}
-              />
-
-              {/* Evaluation Area Graph */}
-              {(review?.positions.length || livePositions.length > 1) && (
-                <EvalGraph
-                  positions={
-                    review?.positions ??
-                    livePositions.map(
-                      (p, i) =>
-                        p ?? {
-                          fen: gameFens.fens[i] ?? '',
-                          depth: selectedDepth,
-                          lines: [],
-                          bestMoveUci: null,
-                          evalWhiteCp: 0,
-                          mateWhite: null,
-                          winPctMover: 50,
-                          winPctWhite: 50,
-                        }
-                    )
-                  }
-                  moves={review?.moves ?? []}
-                  currentPly={currentPly}
-                  onSelectPly={(ply) => jumpToPly(ply, false)}
+                {/* Coach Portrait + Speech Bubble */}
+                <CoachCard
+                  move={activeMove}
+                  positionEval={currentEval}
+                  openingName={review?.openingName ?? activeGame.openingName}
+                  openingEco={review?.openingEco ?? activeGame.eco}
+                  variation={variation}
+                  retry={retry}
+                  isAnalyzing={isAnalyzing}
+                  onShowRefutation={handleShowRefutation}
+                  onPlayBestLine={handlePlayBestLine}
+                  onExitVariation={() => setVariation(null)}
+                  onStepVariation={handleStepVariation}
+                  onStartRetry={handleStartRetry}
+                  onCancelRetry={() => {
+                    setRetry(null);
+                    setSelectedRetrySquare(null);
+                  }}
+                  onRevealRetry={() => {
+                    if (!retry || !activeMove) return;
+                    setRetry({
+                      ...retry,
+                      status: 'revealed',
+                      feedback: `Best move was ${activeMove.bestMoveSan ?? activeMove.bestMoveUci}. ${activeMove.coach.summary}`,
+                    });
+                  }}
+                  onNextMistake={handleJumpToNextMistake}
                 />
-              )}
 
-              {/* Report / Move List Switcher */}
-              <div className="rounded-xl bg-[#1e1d1a] border border-white/10 overflow-hidden">
-                <div className="grid grid-cols-2 border-b border-white/10 bg-[#181714]">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('report')}
-                    className={`py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
-                      activeTab === 'report'
-                        ? 'border-[#81b64c] text-white bg-[#1e1d1a]'
-                        : 'border-transparent text-[#9c968b] hover:text-white'
-                    }`}
-                  >
-                    Game Report
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('moves')}
-                    className={`py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors cursor-pointer ${
-                      activeTab === 'moves'
-                        ? 'border-[#81b64c] text-white bg-[#1e1d1a]'
-                        : 'border-transparent text-[#9c968b] hover:text-white'
-                    }`}
-                  >
-                    Move List ({Math.ceil(totalPlies)})
-                  </button>
-                </div>
+                {/* Evaluation Graph */}
+                {(review?.positions.length || livePositions.length > 1) && (
+                  <EvalGraph
+                    positions={
+                      review?.positions ??
+                      livePositions.map(
+                        (p, i) =>
+                          p ?? {
+                            fen: gameFens.fens[i] ?? '',
+                            depth: selectedDepth,
+                            lines: [],
+                            bestMoveUci: null,
+                            evalWhiteCp: 0,
+                            mateWhite: null,
+                            winPctMover: 50,
+                            winPctWhite: 50,
+                          }
+                      )
+                    }
+                    moves={review?.moves ?? []}
+                    currentPly={currentPly}
+                    onSelectPly={(ply) => jumpToPly(ply, false)}
+                  />
+                )}
 
-                <div className="p-3">
+                {/* Scrollable Body (Report or Move List, directly on #262421 surface) */}
+                <div className="flex-1 max-h-[460px] overflow-y-auto">
                   {activeTab === 'report' ? (
                     review ? (
                       <ReportPanel
@@ -1183,9 +1092,9 @@ export function App() {
                         onJumpToClassification={handleJumpToClassification}
                       />
                     ) : (
-                      <div className="py-10 text-center text-xs text-[#9c968b]">
+                      <div className="py-12 px-4 text-center text-xs text-[#8b8780]">
                         {isAnalyzing
-                          ? 'Full accuracy & classification breakdown will appear once analysis completes.'
+                          ? 'Accuracy, move classifications, and game rating will appear once analysis finishes.'
                           : 'Select a depth above to run Stockfish analysis.'}
                       </div>
                     )
@@ -1198,33 +1107,28 @@ export function App() {
                       onSelectPly={(ply) => jumpToPly(ply)}
                     />
                   ) : (
-                    /* Pre-analysis clickable move list */
-                    <div className="max-h-[340px] overflow-y-auto divide-y divide-white/5 rounded-xl bg-[#1a1916] border border-white/8">
+                    <div className="divide-y divide-[#383531]/50">
                       {Array.from({ length: Math.ceil(gameFens.movesVerbose.length / 2) }).map(
                         (_, rowIdx) => {
                           const wPly = rowIdx * 2 + 1;
                           const bPly = rowIdx * 2 + 2;
-                          const wMove = gameFens.movesVerbose[wPly - 1] as
-                            | { san: string }
-                            | undefined;
-                          const bMove = gameFens.movesVerbose[bPly - 1] as
-                            | { san: string }
-                            | undefined;
+                          const wMove = gameFens.movesVerbose[wPly - 1];
+                          const bMove = gameFens.movesVerbose[bPly - 1];
                           return (
                             <div
                               key={rowIdx}
-                              className="grid grid-cols-[40px_1fr_1fr] items-center text-xs"
+                              className="grid grid-cols-[44px_1fr_1fr] items-center text-[13px] odd:bg-[#211f1c]/45"
                             >
-                              <span className="font-mono text-[11px] text-[#7c776d] px-2.5 py-1.5 bg-black/15">
+                              <span className="font-mono tabular-nums text-[12px] text-[#8b8780] px-3 py-1.5">
                                 {rowIdx + 1}.
                               </span>
                               <button
                                 type="button"
                                 onClick={() => jumpToPly(wPly)}
-                                className={`px-2.5 py-1.5 text-left font-mono cursor-pointer ${
+                                className={`px-3 py-1.5 text-left font-mono cursor-pointer ${
                                   currentPly === wPly
-                                    ? 'bg-[#81b64c]/25 text-white font-bold'
-                                    : 'hover:bg-white/5 text-[#dedbd4]'
+                                    ? 'bg-[#81b64c]/25 text-white font-semibold'
+                                    : 'hover:bg-[#2f2d29] text-[#dcd9d2]'
                                 }`}
                               >
                                 {wMove?.san}
@@ -1233,10 +1137,10 @@ export function App() {
                                 <button
                                   type="button"
                                   onClick={() => jumpToPly(bPly)}
-                                  className={`px-2.5 py-1.5 text-left font-mono cursor-pointer ${
+                                  className={`px-3 py-1.5 text-left font-mono cursor-pointer ${
                                     currentPly === bPly
-                                      ? 'bg-[#81b64c]/25 text-white font-bold'
-                                      : 'hover:bg-white/5 text-[#dedbd4]'
+                                      ? 'bg-[#81b64c]/25 text-white font-semibold'
+                                      : 'hover:bg-[#2f2d29] text-[#dcd9d2]'
                                   }`}
                                 >
                                   {bMove.san}
@@ -1251,39 +1155,114 @@ export function App() {
                     </div>
                   )}
                 </div>
-              </div>
 
-              {/* Keyboard shortcut legend */}
-              <div className="hidden sm:flex items-center justify-center gap-3 text-[11px] text-[#7c776d]">
-                <span>←/→ Step</span>
-                <span>·</span>
-                <span>↑/↓ Start/End</span>
-                <span>·</span>
-                <span>n Next Mistake</span>
-                <span>·</span>
-                <span>f Flip</span>
-              </div>
-            </div>
-          </div>
-        )}
+                {/* Sticky Bottom Transport Bar inside Panel */}
+                <div className="border-t border-[#383531] bg-[#211f1c] px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoPlay(false);
+                        jumpToPly(0, false);
+                      }}
+                      disabled={currentPly === 0 && !variation?.active && !retry?.active}
+                      title="Start (Up Arrow)"
+                      className="p-2 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] disabled:opacity-35 text-[#f1f1ef] cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronFirst className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoPlay(false);
+                        if (variation?.active) handleStepVariation(-1);
+                        else jumpToPly(currentPly - 1);
+                      }}
+                      disabled={currentPly === 0 && !variation?.active}
+                      title="Previous Move (Left Arrow)"
+                      className="px-2.5 py-2 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] disabled:opacity-35 text-[#f1f1ef] cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAutoPlay((p) => !p)}
+                      title="Play / Pause (Space)"
+                      className="p-2 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] text-[#f1f1ef] cursor-pointer"
+                    >
+                      {autoPlay ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoPlay(false);
+                        if (variation?.active) handleStepVariation(1);
+                        else jumpToPly(currentPly + 1);
+                      }}
+                      disabled={currentPly >= totalPlies && !variation?.active}
+                      title="Next Move (Right Arrow)"
+                      className="px-2.5 py-2 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] disabled:opacity-35 text-[#f1f1ef] cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoPlay(false);
+                        jumpToPly(totalPlies, false);
+                      }}
+                      disabled={currentPly === totalPlies}
+                      title="End (Down Arrow)"
+                      className="p-2 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] disabled:opacity-35 text-[#f1f1ef] cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronLast className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {review && (
+                      <button
+                        type="button"
+                        onClick={handleJumpToNextMistake}
+                        title="Next Mistake (n)"
+                        className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] text-[#f5a13b] cursor-pointer"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                        <span>Next Mistake</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                      title="Flip Board (f)"
+                      className="p-2 rounded-[4px] bg-[#2c2a27] hover:bg-[#383531] text-[#f1f1ef] cursor-pointer"
+                    >
+                      <FlipVertical2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </aside>
+        </div>
       </main>
 
       {/* Import Modal when switching games */}
       {showImportModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
           onClick={() => setShowImportModal(false)}
         >
           <div
-            className="w-full max-w-3xl bg-[#181714] border border-white/15 rounded-2xl p-4 sm:p-5 shadow-2xl my-auto"
+            className="w-full max-w-xl bg-[#262421] border border-[#383531] rounded-[6px] overflow-hidden my-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-bold text-white">Import Another Game</h2>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#383531] bg-[#211f1c]">
+              <h2 className="text-[14px] font-semibold text-[#f1f1ef]">Import Game</h2>
               <button
                 type="button"
                 onClick={() => setShowImportModal(false)}
-                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[#c9c4ba] cursor-pointer"
+                className="p-1 rounded-[3px] text-[#8b8780] hover:text-[#f1f1ef] hover:bg-[#302e2b] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
