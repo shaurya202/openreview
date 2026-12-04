@@ -21,12 +21,45 @@ const STARTING_COUNTS: Record<'p' | 'n' | 'b' | 'r' | 'q', number> = {
 
 const PIECE_VALUES = { q: 9, r: 5, b: 3, n: 3, p: 1 } as const;
 
-const PIECE_GLYPHS: Record<'q' | 'r' | 'b' | 'n' | 'p', string> = {
-  q: '♛',
-  r: '♜',
-  b: '♝',
-  n: '♞',
-  p: '♟',
+const PieceIcon: React.FC<{ type: 'q' | 'r' | 'b' | 'n' | 'p' }> = ({ type }) => {
+  switch (type) {
+    case 'q':
+      return (
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current inline-block" aria-label="Queen">
+          <circle cx="4.5" cy="7" r="1.4" />
+          <circle cx="9" cy="5" r="1.4" />
+          <circle cx="15" cy="5" r="1.4" />
+          <circle cx="19.5" cy="7" r="1.4" />
+          <path d="M5 8.5l3 5.5 1-7.5 3 6.5 3-6.5 1 7.5 3-5.5-1.8 9.5H6.8L5 8.5zM6 19.5h12v1.8H6v-1.8z" />
+        </svg>
+      );
+    case 'r':
+      return (
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current inline-block" aria-label="Rook">
+          <path d="M6.5 4h2.5v2.2h1.8V4h2.4v2.2H15V4h2.5v4.5l-1.5 1.3v6.7l1.5 1.5H6.5L8 16.5V9.8L6.5 8.5V4zM6 19.5h12v1.8H6v-1.8z" />
+        </svg>
+      );
+    case 'b':
+      return (
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current inline-block" aria-label="Bishop">
+          <circle cx="12" cy="4.2" r="1.5" />
+          <path d="M12 6.2c-2.6 1.8-4 4.3-4 6.8 0 1.6.7 3 1.7 3.8L8.2 18h7.6l-1.5-1.2c1-.8 1.7-2.2 1.7-3.8 0-2.5-1.4-5-4-6.8zm-1.1 4.1l2.6 2.6-.9.9-2.6-2.6.9-.9zM6 19.5h12v1.8H6v-1.8z" />
+        </svg>
+      );
+    case 'n':
+      return (
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current inline-block" aria-label="Knight">
+          <path d="M16.5 18H7.2c.2-2.6 1.8-4.4 3.4-5.9.5-.5.9-.9 1.1-1.3-.9.3-2 .7-2.8 1.2l-1.5.9-1.2-1.9 2.1-3.2c.4-.6.9-1.1 1.6-1.4l.4-2.1 2.2 1.2c2.9.3 5 2.6 5.2 6.2.1 2.1-.4 4.3-1.2 6.3zM6 19.5h12v1.8H6v-1.8z" />
+        </svg>
+      );
+    case 'p':
+      return (
+        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 fill-current inline-block" aria-label="Pawn">
+          <circle cx="12" cy="7.2" r="2.8" />
+          <path d="M9.2 10.8h5.6c-.2.9-.8 1.5-1.3 1.9l1.8 5.3H8.7l1.8-5.3c-.5-.4-1.1-1-1.3-1.9zM6.5 19.5h11v1.8h-11v-1.8z" />
+        </svg>
+      );
+  }
 };
 
 function computeCapturesAndAdvantage(fen: string, color: Color) {
@@ -138,9 +171,9 @@ export const PlayerStrip: React.FC<PlayerStripProps> = ({
 
           <div className="flex items-center gap-1.5 min-h-[16px] text-xs text-[#b8b4ad]">
             {captured.length > 0 && (
-              <span className="tracking-tight leading-none text-[#b8b4ad]">
+              <span className="inline-flex items-center gap-0.5 leading-none text-[#b8b4ad]">
                 {captured.map((t, i) => (
-                  <span key={`${t}-${i}`}>{PIECE_GLYPHS[t]}</span>
+                  <PieceIcon key={`${t}-${i}`} type={t} />
                 ))}
               </span>
             )}
